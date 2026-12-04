@@ -1,0 +1,57 @@
+# Changelog
+
+## 0.2.0 — 2026-12-04
+
+Hardening release from the first repo review (`docs/REVIEW.md`). Enforcement is
+still **dry-run by default**; the live-mode attack replay on a real box is the
+remaining gate before flipping `enforcement.mode: live`.
+
+### Changed — upgrade notes
+
+- **Config is stricter.** `birgitte check` / `tail` now reject:
+  `sanitizer.strip_cookies: false`, `sanitizer.drop_bodies: false`,
+  `agent.fail_open: false`, a non-null `triage.onnx_model_path`, and any
+  `gateway.local_url` / `api_url` that is not an http(s) loopback URL without
+  credentials. `sanitizer.hash_ips: false` and `drop_query_strings: false`
+  are only allowed with `gateway.mode: local`.
+  If you deploy with the `imagewize.birgitte` role, make sure it does not set
+  those values to false.
+- **A `block` verdict now blocks only the sources it names** (`offenders`),
+  and only at confidence >= `enforcement.min_confidence` (0.7). If the model
+  names none, only IPs whose own triage score is >= `fallback_min_ip_score`
+  (1.5) are blocked. Previously every IP in the batch was blocked.
+- `tail` starts at the end of existing log files instead of replaying history.
+- `agent.log_level` now works (stdlib logging on stderr).
+
+### Added
+
+- `enforcement.protect_private_ranges` (default true): loopback, RFC1918,
+  CGNAT, link-local, ULA and multicast addresses are never auto-blocked.
+- `enforcement.min_confidence`, `enforcement.fallback_min_ip_score`.
+- Audit entries record attribution, the IP's own score/reasons, and skipped
+  blocks (`low_confidence`, `no_attributable_offender`, `protected_range`).
+- `tests/test_config_keys.py`: fails if a documented config key is never read.
+- `docs/REVIEW.md`: review findings and remaining todos.
+
+### Fixed
+
+- Restart replayed the whole access log into one triage window (false
+  positives, old attacks re-blocked).
+- In-place log truncation (copytruncate) stalled the tailer silently.
+- Triage per-IP/per-path state grew without bound.
+- A failed `unblock` (e.g. EPERM) was reported as success.
+- `http.client` errors (`IncompleteRead`, `BadStatusLine`) and undecodable
+  responses crashed `tail`; batch handling can no longer raise.
+- systemd unit lacked `CAP_NET_ADMIN`, so live nft blocks could never work.
+  It now grants exactly that capability (ambient + bounding set).
+
+### Security
+
+- Gateway URLs must be loopback; redirects are refused and `http(s)_proxy`
+  environment variables are ignored, so sanitized data cannot leave the box
+  through a typo, a redirect or an outside proxy.
+
+## 0.1.0
+
+Initial release: tailer, parser, ring buffer, heuristic triage, sanitizer,
+verdict client (local/api/hybrid), nftables enforcement in dry-run.
