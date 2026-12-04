@@ -44,7 +44,8 @@ birgitte/
 │   ├── ROADMAP.md       ← phased plan from foundation to enforcement
 │   ├── MODELS.md        ← local vs API verdict-model modes
 │   ├── WHY-BIRGITTE.md  ← what Birgitte adds over fail2ban on the web tier
-│   └── DEV.md           ← dev setup, dev-VM guide, first-provision findings
+│   ├── DEV.md           ← dev setup, dev-VM guide, first-provision findings
+│   └── OPERATIONS.md    ← health checks and the end-to-end verification test
 ├── pyproject.toml       ← Python 3.11+ packaging
 ├── config.example.yaml  ← copy to /etc/birgitte/config.yaml
 ├── src/birgitte/        ← agent code (cli, config, logparse, tailer, ringbuffer)
@@ -63,6 +64,9 @@ guarded role line in `server.yml`, `birgitte_enabled: true` — the role derives
 log paths and the allowlist from Trellis vars automatically. On non-Trellis
 hosts use `systemd/install.sh` instead; the agent itself is generic, but log
 paths, allowlist, and firewall coexistence then need manual configuration.
+
+Checking a deployed agent and proving the pipeline end to end:
+[docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## Status
 
