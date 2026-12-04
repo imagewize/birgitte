@@ -2,7 +2,10 @@
 
 IPs are HMAC-hashed with a key that stays local (0600 file, or ephemeral
 in-memory for dev). Query strings, cookies, bodies, and the raw log line are
-stripped; long fields are truncated.
+stripped; long fields are truncated. Cookies, bodies and the raw line are never
+forwarded (the output is a field whitelist). `hash_ips` and `drop_query_strings`
+can be turned off for local-only debugging; config validation refuses that
+unless gateway.mode is local, so nothing identifying leaves the box.
 """
 
 import base64
@@ -13,17 +16,26 @@ from pathlib import Path
 
 
 class Sanitizer:
-    def __init__(self, key: bytes):
+    def __init__(self, key: bytes, hash_ips: bool = True, drop_query_strings: bool = True):
         if len(key) < 16:
             raise ValueError("HMAC key must be at least 16 bytes")
         self._key = key
+        self.hash_ips = hash_ips
+        self.drop_query_strings = drop_query_strings
 
     def hash_ip(self, ip: str) -> str:
+        """The token that stands for `ip` in prompts (the IP itself if hash_ips is off)."""
+        if not self.hash_ips:
+            return ip
         return "h:" + hmac.new(self._key, ip.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
 
+    def _url(self, value) -> str:
+        value = value or ""
+        return value.split("?", 1)[0] if self.drop_query_strings else value
+
     def sanitize_record(self, rec: dict) -> dict:
-        path = (rec.get("path") or "").split("?", 1)[0][:512]
-        referer = (rec.get("referer") or "").split("?", 1)[0][:256] or None
+        path = self._url(rec.get("path"))[:512]
+        referer = self._url(rec.get("referer"))[:256] or None
         ua = rec.get("ua")
         return {
             "ts": rec.get("ts"),
@@ -50,11 +62,16 @@ def load_hmac_key(path) -> bytes:
 
 
 def load_sanitizer(cfg: dict) -> Sanitizer:
-    key_file = cfg.get("sanitizer", {}).get("hmac_key_file")
+    scfg = cfg.get("sanitizer", {})
+    opts = {
+        "hash_ips": scfg.get("hash_ips", True),
+        "drop_query_strings": scfg.get("drop_query_strings", True),
+    }
+    key_file = scfg.get("hmac_key_file")
     if key_file and Path(key_file).exists():
-        return Sanitizer(load_hmac_key(key_file))
+        return Sanitizer(load_hmac_key(key_file), **opts)
     # dev fallback: ephemeral in-memory key; hashes never leave this process
-    return Sanitizer(secrets.token_bytes(32))
+    return Sanitizer(secrets.token_bytes(32), **opts)
 
 
 def sanitize_batch(records: list, sanitizer: Sanitizer, max_n: int = 50) -> list:

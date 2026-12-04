@@ -20,8 +20,8 @@ triage:
     error_mix: 0.7              # fraction of 4xx/5xx in an IP's window
     error_mix_min_requests: 5
     suspicion_threshold: 1.0    # score >= this -> suspicious, joins the escalation batch
-  # Optional local ONNX model for the per-request scorer (offline mode).
-  # null = tuned heuristics only. Ceiling: 3B Q4 (~2.5 GB), 4 GB+ boxes only.
+  # Reserved: optional local ONNX model for the per-request scorer. NOT
+  # implemented yet — must stay null (config check rejects anything else).
   # This is the cheap scorer, NOT the verdict LLM — see gateway.* below.
   onnx_model_path: null
 
@@ -49,11 +49,12 @@ gateway:
 
 sanitizer:
   # Applied before anything leaves the box.
+  # Cookies, bodies and the raw log line are never read or forwarded (always
+  # on; there is no switch). The two knobs below may be set false only with
+  # gateway.mode=local, for debugging — nothing un-sanitized may leave the box.
   hash_ips: true                # keyed HMAC; key stays local, never shipped
   hmac_key_file: /etc/birgitte/hmac.key
-  strip_cookies: true
-  drop_query_strings: true
-  drop_bodies: true
+  drop_query_strings: true      # strip ?query from path and referer
 
 enforcement:
   mode: dry-run                 # dry-run | live — nothing blocks until the attack replay passes live
@@ -68,11 +69,14 @@ enforcement:
   nft_table: birgitte
   nft_input_priority: -10       # evaluated before ferm's INPUT chain (priority 0)
 
+# NOT IMPLEMENTED YET (Phase 5): nothing reads these keys; alerts are JSON lines
+# on stdout until the webhook notifier lands.
 alerts:
   webhook_url: https://hooks.example.invalid/CHANGEME  # Telegram/Slack/email
   rate_limit_per_minute: 10     # no alert storms
   digest: daily                 # off | daily | weekly
 
 agent:
-  fail_open: true               # on crash or LLM timeout: keep traffic flowing + alert
-  log_level: INFO
+  # Fail-open is not a switch: birgitte is never in the request path, so a crash
+  # or LLM timeout always keeps traffic flowing and raises an alert.
+  log_level: INFO               # DEBUG | INFO | WARNING | ERROR (stderr, stdlib logging)

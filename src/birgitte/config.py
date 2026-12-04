@@ -14,6 +14,42 @@ class ConfigError(Exception):
     pass
 
 
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+
+
+def _validate_privacy(cfg: dict, gateway_mode: str) -> None:
+    """Privacy knobs: the always-on ones may not be disabled; the debug ones are local-only."""
+    san = cfg.get("sanitizer") or {}
+    for key in ("strip_cookies", "drop_bodies"):
+        if san.get(key, True) is not True:
+            raise ConfigError(
+                f"sanitizer.{key} cannot be disabled: the agent never reads or forwards it"
+            )
+    for key in ("hash_ips", "drop_query_strings"):
+        val = san.get(key, True)
+        if not isinstance(val, bool):
+            raise ConfigError(f"sanitizer.{key} must be true or false")
+        if not val and gateway_mode != "local":
+            raise ConfigError(
+                f"sanitizer.{key}: false is only allowed with gateway.mode=local "
+                "(nothing may leave the box un-sanitized)"
+            )
+    if (cfg.get("triage") or {}).get("onnx_model_path"):
+        raise ConfigError("triage.onnx_model_path is not implemented yet; leave it null")
+
+
+def _validate_agent(cfg: dict) -> None:
+    agent = cfg.get("agent") or {}
+    if agent.get("fail_open", True) is not True:
+        raise ConfigError(
+            "agent.fail_open=false is not supported: birgitte is never in the request "
+            "path, so failing closed has no meaning"
+        )
+    level = str(agent.get("log_level", "INFO")).upper()
+    if level not in LOG_LEVELS:
+        raise ConfigError(f"agent.log_level must be one of {LOG_LEVELS}")
+
+
 def load_config(path) -> dict:
     path = Path(path)
     try:
@@ -56,6 +92,8 @@ def load_config(path) -> dict:
     ttl = en.get("block_ttl_seconds", 3600)
     if not isinstance(ttl, int) or ttl <= 0:
         raise ConfigError("enforcement.block_ttl_seconds must be a positive int")
+    _validate_privacy(cfg, mode)
+    _validate_agent(cfg)
     for key in ("min_confidence", "fallback_min_ip_score"):
         v = en.get(key)
         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0):

@@ -63,3 +63,46 @@ def test_load_hmac_key_too_short(tmp_path):
     f.write_text(base64.b64encode(b"tiny").decode(), encoding="utf-8")
     with pytest.raises(ValueError):
         load_hmac_key(f)
+
+
+REC = {
+    "ts": "2026-12-04T10:00:00+00:00",
+    "ip": "203.0.113.10",
+    "method": "GET",
+    "path": "/a?token=secret",
+    "referer": "https://example.com/p?x=1",
+    "status": 200,
+    "bytes": 1,
+    "ua": "t",
+    "raw": "cookie=abc",
+}
+
+
+def test_hash_ips_false_keeps_ip_and_hash_ip_is_identity():
+    s = Sanitizer(KEY, hash_ips=False)
+    assert s.sanitize_record(REC)["ip"] == "203.0.113.10"
+    assert s.hash_ip("203.0.113.10") == "203.0.113.10"
+
+
+def test_drop_query_strings_false_keeps_queries_but_never_raw():
+    out = Sanitizer(KEY, drop_query_strings=False).sanitize_record(REC)
+    assert out["path"] == "/a?token=secret" and out["referer"].endswith("?x=1")
+    assert "raw" not in out
+
+
+def test_defaults_hash_and_strip():
+    out = Sanitizer(KEY).sanitize_record(REC)
+    assert (
+        out["ip"].startswith("h:")
+        and out["path"] == "/a"
+        and out["referer"] == "https://example.com/p"
+    )
+
+
+def test_load_sanitizer_honours_config_flags():
+    from birgitte.sanitizer import load_sanitizer
+
+    s = load_sanitizer({"sanitizer": {"hash_ips": False, "drop_query_strings": False}})
+    assert s.hash_ips is False and s.drop_query_strings is False
+    d = load_sanitizer({"sanitizer": {}})
+    assert d.hash_ips is True and d.drop_query_strings is True
