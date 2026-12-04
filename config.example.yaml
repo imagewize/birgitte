@@ -20,6 +20,12 @@ triage:
     error_mix: 0.7              # fraction of 4xx/5xx in an IP's window
     error_mix_min_requests: 5
     suspicion_threshold: 1.0    # score >= this -> suspicious, joins the escalation batch
+  # Mild path signals to ignore (they score nothing). Use when another layer already
+  # covers them, e.g. fail2ban's wp-login jail and an nginx 444 on xmlrpc. Valid names:
+  # wp-login, xmlrpc, phpmyadmin, admin-probe, php-probe, injection. Critical paths
+  # (.env, .git, wp-config, ...) can never be ignored. An ignored name also
+  # suppresses the generic php-probe for that request (wp-login.php is a .php URL).
+  ignore_mild_paths: []
   # Reserved: optional local ONNX model for the per-request scorer. NOT
   # implemented yet — must stay null (config check rejects anything else).
   # This is the cheap scorer, NOT the verdict LLM — see gateway.* below.

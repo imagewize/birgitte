@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0 — 2026-12-05
+
+### Added
+
+- `triage.ignore_mild_paths` (default `[]`): mild path signals that score
+  nothing, for installs where another layer already covers them, e.g.
+  `[wp-login, xmlrpc]` with fail2ban's wp-login jail and an nginx 444 on
+  xmlrpc. Without it, three wp-login hits cross the 1.0 threshold (wp-login 0.25
+  + the generic `php-probe` 0.25 + `repeat_path` 0.8) and spend a verdict call
+  on traffic fail2ban only bans at six.
+  Valid names: `wp-login`, `xmlrpc`, `phpmyadmin`, `admin-probe`, `php-probe`,
+  `injection`; an ignored name also suppresses `php-probe` for that same
+  request. Unknown names fail `birgitte check`. Critical paths (`.env`,
+  `.git`, `wp-config`, ...) cannot be ignored. Default behaviour is unchanged. Documented in
+  `docs/OPERATIONS.md` (section 5) and `docs/WHY-BIRGITTE.md`.
+
 ## 0.4.0 — 2026-12-05
 
 ### Changed

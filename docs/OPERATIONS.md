@@ -143,3 +143,29 @@ Before the first live run, check the generated rules parse on the host:
 
 Flip `enforcement.mode` to `live` only after this passes and the dry-run audit
 log has shown sensible decisions over normal traffic for a while.
+
+## 5. Tuning: skip signals another layer already covers
+
+Birgitte scores wp-login and xmlrpc hits as mild signals. On a box where
+fail2ban's wp-login jail bans after six hits and nginx returns 444 on
+`xmlrpc.php`, those hits are already handled, yet three wp-login requests still
+cross the suspicion threshold (wp-login 0.25 + the generic `php-probe` 0.25 +
+`repeat_path` 0.8 = 1.3 against 1.0) and cost a verdict call. To stop scoring
+them:
+
+```yaml
+triage:
+  ignore_mild_paths: [wp-login, xmlrpc]
+```
+
+- Valid names: `wp-login`, `xmlrpc`, `phpmyadmin`, `admin-probe`, `php-probe`,
+  `injection`. An unknown name fails `birgitte check`.
+- An ignored name also suppresses the generic `php-probe` for that request,
+  because `/wp-login.php` is a `.php` URL and would otherwise leak its score
+  back in. `injection` and `phpmyadmin` are not affected.
+- Critical paths (`.env`, `.git`, `wp-config`, `.ssh`, traversal) can never be
+  ignored; an IP that probes them is still flagged.
+- Default is empty (nothing ignored). Only set it when the other layer really
+  is running: an IP that only brute-forces wp-login will never reach the model.
+- Verify: `birgitte check --config …`, then watch `journalctl -u birgitte`; the
+  `reasons` on suspicious records should no longer list `path:wp-login`.

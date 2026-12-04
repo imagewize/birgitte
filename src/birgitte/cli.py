@@ -60,6 +60,7 @@ def _cmd_score(args) -> int:
         thresholds=t.get("thresholds"),
         window_seconds=t.get("window_seconds", 60),
         batch_max_lines=t.get("batch_max_lines", 50),
+        ignore_mild_paths=t.get("ignore_mild_paths"),
     )
     m = evaluate_rows(engine, rows)
     attacks = sum(1 for r in rows if r["label"] == "attack")
@@ -233,6 +234,7 @@ def _cmd_tail(args) -> int:
         thresholds=t.get("thresholds"),
         window_seconds=t.get("window_seconds", 60),
         batch_max_lines=t.get("batch_max_lines", 50),
+        ignore_mild_paths=t.get("ignore_mild_paths"),
     )
     tracker = UsageTracker.from_config(cfg["gateway"])
     judge = Judge(cfg["gateway"], load_sanitizer(cfg), usage=tracker)

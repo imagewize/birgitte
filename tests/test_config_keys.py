@@ -51,6 +51,10 @@ def test_example_config_loads():
     load_config(EXAMPLE)
 
 
+def test_ignore_mild_paths_accepts_known_names(tmp_path):
+    load_config(_write(tmp_path, {"triage.ignore_mild_paths": ["wp-login", "xmlrpc"]}))
+
+
 @pytest.mark.parametrize(
     "patch,needle",
     [
@@ -60,6 +64,8 @@ def test_example_config_loads():
         ({"agent.log_level": "LOUD"}, "log_level"),
         ({"triage.onnx_model_path": "/m.onnx"}, "not implemented"),
         ({"sanitizer.hash_ips": "yes"}, "must be true or false"),
+        ({"triage.ignore_mild_paths": [".env"]}, "unknown name"),
+        ({"triage.ignore_mild_paths": "wp-login"}, "must be a list"),
     ],
 )
 def test_unsupported_values_rejected(tmp_path, patch, needle):

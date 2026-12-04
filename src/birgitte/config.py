@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from birgitte.features import MILD_PATH_NAMES
 from birgitte.usage import CAP_ACTIONS
 
 REQUIRED_SECTIONS = ("watcher", "triage", "gateway", "sanitizer", "enforcement", "alerts", "agent")
@@ -141,6 +142,14 @@ def load_config(path) -> dict:
         raise ConfigError(f"enforcement.mode must be one of {ENFORCEMENT_MODES}")
     if en.get("target", "nftables") not in ENFORCEMENT_TARGETS:
         raise ConfigError(f"enforcement.target must be one of {ENFORCEMENT_TARGETS}")
+    ignore = (cfg.get("triage") or {}).get("ignore_mild_paths") or []
+    if not isinstance(ignore, list):
+        raise ConfigError("triage.ignore_mild_paths must be a list of mild path names")
+    bad = sorted(set(map(str, ignore)) - set(MILD_PATH_NAMES))
+    if bad:
+        raise ConfigError(
+            f"triage.ignore_mild_paths has unknown name(s) {bad}; valid: {list(MILD_PATH_NAMES)}"
+        )
     ttl = en.get("block_ttl_seconds", 3600)
     if not isinstance(ttl, int) or ttl <= 0:
         raise ConfigError("enforcement.block_ttl_seconds must be a positive int")
