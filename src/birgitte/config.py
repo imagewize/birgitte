@@ -56,4 +56,10 @@ def load_config(path) -> dict:
     ttl = en.get("block_ttl_seconds", 3600)
     if not isinstance(ttl, int) or ttl <= 0:
         raise ConfigError("enforcement.block_ttl_seconds must be a positive int")
+    for key in ("min_confidence", "fallback_min_ip_score"):
+        v = en.get(key)
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0):
+            raise ConfigError(f"enforcement.{key} must be a non-negative number")
+    if en.get("min_confidence", 0.7) > 1:
+        raise ConfigError("enforcement.min_confidence must be between 0 and 1")
     return cfg

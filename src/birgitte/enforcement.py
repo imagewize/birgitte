@@ -99,6 +99,8 @@ class Enforcer:
         self.ttl = int(enforcement_cfg.get("block_ttl_seconds", 3600))
         self.table = enforcement_cfg.get("nft_table", DEFAULT_TABLE)
         self.priority = int(enforcement_cfg.get("nft_input_priority", DEFAULT_INPUT_PRIORITY))
+        self.min_confidence = float(enforcement_cfg.get("min_confidence", 0.7))
+        self.fallback_min_score = float(enforcement_cfg.get("fallback_min_ip_score", 1.5))
         self.protect_private = bool(enforcement_cfg.get("protect_private_ranges", True))
         self.allowlist = [
             ipaddress.ip_network(c, strict=False)
@@ -150,8 +152,11 @@ class Enforcer:
             pass  # audit failure must never break enforcement or traffic
         return action
 
-    def _apply(self, action: str, ip: str, reason: str, verdict: dict | None) -> dict:
+    def _apply(
+        self, action: str, ip: str, reason: str, verdict: dict | None, extra: dict | None = None
+    ) -> dict:
         base = {
+            **(extra or {}),
             "action": action,
             "ip": ip,
             "mode": self.mode,
@@ -201,26 +206,91 @@ class Enforcer:
             ]
         return ["nft", "delete", "element", "inet", self.table, nft_set, f"{{ {ip} }}"]
 
-    def block(self, ip: str, reason: str = "", verdict: dict | None = None) -> dict:
-        return self._apply("block", ip, reason, verdict)
+    def block(
+        self, ip: str, reason: str = "", verdict: dict | None = None, extra: dict | None = None
+    ) -> dict:
+        return self._apply("block", ip, reason, verdict, extra)
 
     def unblock(self, ip: str, reason: str = "manual unblock") -> dict:
         return self._apply("unblock", ip, reason, None)
 
-    def apply_batch(self, batch, verdict: dict) -> list[dict]:
-        """Enforce a verdict over a triage batch: block each unique source IP
-        when the verdict is 'block'. Allowlisted IPs are never blocked."""
+    def _skip_batch(self, why: str, verdict: dict, **detail) -> dict:
+        return self._audit(
+            {
+                "action": "block",
+                "ip": None,
+                "mode": self.mode,
+                "target": self.target,
+                "reason": verdict.get("reason", ""),
+                "verdict": verdict.get("verdict"),
+                "severity": verdict.get("severity"),
+                "ok": True,
+                "skipped": why,
+                **detail,
+            }
+        )
+
+    def apply_batch(self, batch, verdict: dict, hash_ip=None) -> list[dict]:
+        """Enforce a 'block' verdict on the sources that earned it, not the whole batch.
+
+        Attribution: the IPs the model named in `offenders` (hashes, mapped back
+        via `hash_ip`); if it named none, only IPs whose own triage score reaches
+        `fallback_min_ip_score`. Hallucinated hashes match nothing. A verdict below
+        `min_confidence` blocks nobody. Skips are audit-logged. Allowlist and
+        protected ranges still apply per IP in `block`.
+        """
         if verdict.get("verdict") != "block":
             return []
-        seen: set[str] = set()
-        actions = []
+        confidence = verdict.get("confidence", 1.0)
+        if confidence < self.min_confidence:
+            return [
+                self._skip_batch(
+                    "low_confidence",
+                    verdict,
+                    confidence=confidence,
+                    min_confidence=self.min_confidence,
+                )
+            ]
+        per_ip: dict[str, dict] = {}
         for rec in batch.records:
             ip = rec.get("ip", "")
-            if ip in seen:
-                continue
-            seen.add(ip)
-            actions.append(self.block(ip, reason=verdict.get("reason", ""), verdict=verdict))
-        return actions
+            info = per_ip.setdefault(ip, {"score": 0.0, "reasons": []})
+            info["score"] = max(info["score"], rec.get("triage_score", 0.0))
+            for r in rec.get("triage_reasons", []):
+                if r not in info["reasons"]:
+                    info["reasons"].append(r)
+
+        named = set(verdict.get("offenders") or [])
+        if named and hash_ip is not None:
+            attribution = "llm"
+            selected = [ip for ip in per_ip if hash_ip(ip) in named]
+        else:
+            attribution = "triage_score"
+            selected = [ip for ip, i in per_ip.items() if i["score"] >= self.fallback_min_score]
+        if not selected:
+            return [
+                self._skip_batch(
+                    "no_attributable_offender",
+                    verdict,
+                    attribution=attribution,
+                    batch_ips=len(per_ip),
+                )
+            ]
+        return [
+            self.block(
+                ip,
+                reason=verdict.get("reason", ""),
+                verdict=verdict,
+                extra={
+                    "attribution": attribution,
+                    "ip_score": round(per_ip[ip]["score"], 3),
+                    "ip_reasons": per_ip[ip]["reasons"],
+                    "batch_ips": len(per_ip),
+                    "batch_ips_spared": len(per_ip) - len(selected),
+                },
+            )
+            for ip in selected
+        ]
 
     def list_blocks(self) -> dict:
         """Current contents of the birgitte nft table (read-only)."""

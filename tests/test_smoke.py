@@ -1,5 +1,7 @@
 """Smoke tests: packaging, entry point, version, config check."""
 
+import pytest
+
 import birgitte
 from birgitte.cli import main
 
@@ -45,3 +47,15 @@ def test_cli_check_rejects_bad_config(tmp_path, capsys):
     cfg.write_text("watcher: {}\n", encoding="utf-8")
     assert main(["check", "--config", str(cfg)]) == 2
     assert "missing sections" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "line", ["min_confidence: 1.5", "min_confidence: -1", "fallback_min_ip_score: x"]
+)
+def test_cli_check_rejects_bad_attribution_settings(tmp_path, capsys, line):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(
+        MINIMAL_CONFIG.replace("enforcement:", f"enforcement:\n  {line}", 1), encoding="utf-8"
+    )
+    assert main(["check", "--config", str(cfg)]) == 2
+    assert "enforcement." in capsys.readouterr().err
