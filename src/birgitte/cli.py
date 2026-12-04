@@ -191,7 +191,7 @@ def _cmd_tail(args) -> int:
             ),
             flush=True,
         )
-        for action in enforcer.apply_batch(batch, verdict):
+        for action in enforcer.apply_batch(batch, verdict, hash_ip=judge.sanitizer.hash_ip):
             emit_action(action)
 
     def emit(rec: dict) -> None:

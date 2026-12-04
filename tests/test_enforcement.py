@@ -162,29 +162,85 @@ def test_invalid_ip_rejected(tmp_path):
     assert action["ok"] is False and "invalid ip" in action["error"]
 
 
-def test_apply_batch_only_on_block_verdict_and_dedups(tmp_path):
+def _h(ip: str) -> str:
+    return "h:" + ip  # stand-in for Sanitizer.hash_ip
+
+
+def _rec(ip, score=1.0, reasons=("scanner_ua",), path="/x"):
+    return {"ip": ip, "path": path, "triage_score": score, "triage_reasons": list(reasons)}
+
+
+GOOD_IP = "203.0.113.55"  # legitimate visitor that scored just over the threshold
+
+
+def test_apply_batch_only_on_block_verdict(tmp_path):
     enf = make_enforcer(tmp_path, runner=FakeRunner())
-    recs = [
-        {"ip": ATTACK_IP, "path": "/x"},
-        {"ip": ATTACK_IP, "path": "/y"},
-        {"ip": "203.0.113.55", "path": "/z"},
-    ]
-    batch = Batch(opened_at=0.0, records=recs)
+    batch = Batch(opened_at=0.0, records=[_rec(ATTACK_IP, 2.0)])
     assert enf.apply_batch(batch, {"verdict": "allow"}) == []
     assert enf.apply_batch(batch, {"verdict": "challenge"}) == []
-    actions = enf.apply_batch(batch, {"verdict": "block", "reason": "scanner", "severity": "high"})
-    assert len(actions) == 2  # deduped
-    assert {a["ip"] for a in actions} == {ATTACK_IP, "203.0.113.55"}
-    assert all(a["action"] == "block" and a["reason"] == "scanner" for a in actions)
+
+
+def test_apply_batch_blocks_only_named_offenders_and_dedups(tmp_path):
+    enf = make_enforcer(tmp_path, runner=FakeRunner())
+    batch = Batch(
+        opened_at=0.0,
+        records=[_rec(ATTACK_IP, 2.0), _rec(ATTACK_IP, 2.0, path="/y"), _rec(GOOD_IP, 1.0)],
+    )
+    verdict = {
+        "verdict": "block",
+        "reason": "scanner",
+        "severity": "high",
+        "confidence": 0.95,
+        "offenders": [_h(ATTACK_IP)],
+    }
+    actions = enf.apply_batch(batch, verdict, hash_ip=_h)
+    assert [a["ip"] for a in actions] == [ATTACK_IP]  # deduped, bystander spared
+    a = actions[0]
+    assert a["attribution"] == "llm" and a["batch_ips"] == 2 and a["batch_ips_spared"] == 1
+    assert a["ip_reasons"] == ["scanner_ua"] and a["reason"] == "scanner"
+
+
+def test_apply_batch_ignores_hallucinated_offender_hashes(tmp_path):
+    enf = make_enforcer(tmp_path, runner=FakeRunner())
+    batch = Batch(opened_at=0.0, records=[_rec(ATTACK_IP, 2.0), _rec(GOOD_IP, 1.0)])
+    verdict = {"verdict": "block", "confidence": 0.95, "offenders": ["h:not-in-batch"]}
+    actions = enf.apply_batch(batch, verdict, hash_ip=_h)
+    assert len(actions) == 1 and actions[0]["skipped"] == "no_attributable_offender"
+    assert actions[0]["ip"] is None
+
+
+def test_apply_batch_without_offenders_blocks_only_strong_scores(tmp_path):
+    enf = make_enforcer(tmp_path, runner=FakeRunner())
+    batch = Batch(opened_at=0.0, records=[_rec(ATTACK_IP, 2.4), _rec(GOOD_IP, 1.05)])
+    actions = enf.apply_batch(batch, {"verdict": "block", "confidence": 0.9}, hash_ip=_h)
+    assert [a["ip"] for a in actions] == [ATTACK_IP]
+    assert actions[0]["attribution"] == "triage_score"
+
+
+def test_apply_batch_fallback_threshold_configurable(tmp_path):
+    enf = make_enforcer(tmp_path, runner=FakeRunner(), fallback_min_ip_score=1.0)
+    batch = Batch(opened_at=0.0, records=[_rec(GOOD_IP, 1.05)])
+    assert len(enf.apply_batch(batch, {"verdict": "block"})) == 1
+
+
+def test_apply_batch_low_confidence_blocks_nobody_and_is_audited(tmp_path):
+    runner = FakeRunner()
+    enf = make_enforcer(tmp_path, runner=runner, mode="live")
+    batch = Batch(opened_at=0.0, records=[_rec(ATTACK_IP, 3.0)])
+    verdict = {"verdict": "block", "confidence": 0.1, "offenders": [_h(ATTACK_IP)]}
+    actions = enf.apply_batch(batch, verdict, hash_ip=_h)
+    assert len(actions) == 1 and actions[0]["skipped"] == "low_confidence"
+    assert runner.calls == []
+    assert read_audit(tmp_path)[-1]["skipped"] == "low_confidence"
 
 
 def test_apply_batch_skips_allowlisted_in_batch(tmp_path):
     enf = make_enforcer(tmp_path, runner=FakeRunner(), allowlist_ips=[ATTACK_IP])
-    batch = Batch(opened_at=0.0, records=[{"ip": ATTACK_IP}, {"ip": "203.0.113.55"}])
-    actions = enf.apply_batch(batch, {"verdict": "block"})
-    by_ip = {a["ip"]: a for a in actions}
+    batch = Batch(opened_at=0.0, records=[_rec(ATTACK_IP, 2.0), _rec(GOOD_IP, 2.0)])
+    verdict = {"verdict": "block", "offenders": [_h(ATTACK_IP), _h(GOOD_IP)]}
+    by_ip = {a["ip"]: a for a in enf.apply_batch(batch, verdict, hash_ip=_h)}
     assert by_ip[ATTACK_IP].get("skipped") == "allowlisted"
-    assert "skipped" not in by_ip["203.0.113.55"]
+    assert "skipped" not in by_ip[GOOD_IP]
 
 
 def test_list_blocks_dry_run_vs_live(tmp_path):
@@ -285,10 +341,11 @@ def test_pipeline_attack_replay_enforcement_dry_run(tmp_path):
 
     runner = FakeRunner()
     enf = make_enforcer(tmp_path, runner=runner, allowlist_ips=["203.0.113.0/24"])
-    actions = enf.apply_batch(batch, verdict)
+    actions = enf.apply_batch(batch, verdict, hash_ip=judge.sanitizer.hash_ip)
     assert runner.calls == []  # dry-run: nothing executed
     blocked = [a for a in actions if a["action"] == "block" and "skipped" not in a]
     assert any(a["ip"] == ATTACK_IP for a in blocked)
+    assert all(a["attribution"] == "llm" for a in blocked)
     assert all(a["ip"] != "203.0.113.10" for a in blocked)  # allowlist CIDR respected
     assert all(a["dry_run"] for a in actions)
     assert read_audit(tmp_path), "every action audit-logged"

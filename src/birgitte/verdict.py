@@ -24,7 +24,12 @@ Return exactly one JSON object and nothing else:
  "severity": "low"|"medium"|"high"|"critical",
  "confidence": 0.0-1.0,
  "reason": "one short sentence",
+ "offenders": ["ip hash of each source that is itself attacking"],
  "suggested_rule": "optional firewall rule, or null"}
+
+"offenders" lists only the "ip" values (hashes, copied exactly from the batch) of \
+sources whose own requests are attacks. Never list a source that merely appears in \
+the same batch. Use [] for allow/challenge.
 
 Block only for clear active attacks: known scanner UAs, path traversal, SQLi/XSS \
 injection, sensitive-file probes (.env, .git, wp-config), brute-force bursts. \
@@ -70,9 +75,15 @@ def parse_verdict(text: str) -> dict:
         confidence = float(obj.get("confidence", 1.0))
     except (TypeError, ValueError):
         confidence = 1.0
+    offenders = obj.get("offenders")
+    if isinstance(offenders, list):
+        offenders = list(dict.fromkeys(o for o in offenders if isinstance(o, str)))[:50]
+    else:
+        offenders = []
     return {
         "verdict": verdict,
         "severity": severity,
+        "offenders": offenders,
         "confidence": max(0.0, min(1.0, confidence)),
         "reason": str(obj.get("reason", ""))[:500],
         "suggested_rule": obj.get("suggested_rule") or None,
@@ -120,11 +131,23 @@ def mock_transport(url, payload, timeout):
         m.get("content", "") for m in payload.get("messages", []) if m.get("role") == "user"
     )
     if "sqlmap" in user or "/.env" in user or "passwd" in user:
+        try:
+            recs = json.loads(user).get("batch", [])
+        except json.JSONDecodeError:
+            recs = []
+        offenders = sorted(
+            {
+                r["ip"]
+                for r in recs
+                if any(m in json.dumps(r) for m in ("sqlmap", "/.env", "passwd"))
+            }
+        )
         content = {
             "verdict": "block",
             "severity": "critical",
             "confidence": 0.97,
             "reason": "known scanner or sensitive-file probe",
+            "offenders": offenders,
             "suggested_rule": "ipset add birgitte-block <ip-hash>",
         }
     elif "wp-login" in user:

@@ -61,6 +61,8 @@ enforcement:
   block_ttl_seconds: 3600       # auto-expiry on every block; reversible via `birgitte enforce --action unblock`
   allowlist_ips: []             # operator IPs — never blocked, e.g. [203.0.113.10]
   protect_private_ranges: true  # never block loopback/RFC1918/link-local (host, LAN, reverse proxy)
+  min_confidence: 0.7           # a block verdict below this blocks nobody (audit-logged as skipped)
+  fallback_min_ip_score: 1.5    # if the model names no offenders, block only IPs whose own triage score reaches this
   audit_log: /var/lib/birgitte/audit.log   # every action: what/when/why, JSON lines
   # nftables backend: dedicated table, so ferm/fail2ban (ip filter) never clash
   nft_table: birgitte

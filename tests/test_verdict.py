@@ -141,3 +141,21 @@ def test_judge_api_mode():
     j = Judge(_gw("api"), Sanitizer(KEY), transport=mock_transport)
     v = j.judge_batch(_batch())
     assert v["verdict"] == "block"
+
+
+def test_parse_verdict_offenders_validated():
+    v = parse_verdict('{"verdict":"block","offenders":["h:a","h:a",3,null,"h:b"]}')
+    assert v["offenders"] == ["h:a", "h:b"]
+    assert parse_verdict('{"verdict":"allow"}')["offenders"] == []
+    assert parse_verdict('{"verdict":"block","offenders":"h:a"}')["offenders"] == []
+
+
+def test_mock_verdict_names_only_attacking_hashes():
+    san = Sanitizer(KEY)
+    recs = [
+        {"ip": "198.51.100.7", "path": "/x", "ua": "sqlmap/1.7.5", "method": "GET", "status": 500},
+        {"ip": "203.0.113.9", "path": "/blog", "ua": "Mozilla/5.0", "method": "GET", "status": 200},
+    ]
+    j = Judge(_gw("local"), san, transport=mock_transport)
+    v = j.judge_batch(Batch(opened_at=0.0, records=recs))
+    assert v["offenders"] == [san.hash_ip("198.51.100.7")]
