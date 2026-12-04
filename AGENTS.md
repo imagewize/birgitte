@@ -162,6 +162,12 @@ birgitte/
   structured logging (stdlib `logging`, JSON lines to stdout). Docstrings on
   public functions; comments describe behavior, not deliberation.
 - **Commits:** small, one phase-step each, message in imperative mood.
+- **Versioning:** the version lives only in `pyproject.toml`; `birgitte.__version__`
+  is read from package metadata (`importlib.metadata`). Never hardcode it elsewhere,
+  and bump `pyproject.toml` plus a `CHANGELOG.md` entry in every release PR. After
+  changing `pyproject.toml` in a dev checkout, run `pip install -e .` again so the
+  metadata (and `test_version_matches_pyproject`) catch up. Confirm a deployed
+  version with `pip3 show birgitte`, which also reads the metadata.
 - **Releases:** the GitHub release title is always the tag itself (`v0.2.0`,
   not "v0.2.0: summary"); put the summary in the release notes.
 - **Never edit `docs/ARCHITECTURE.md`'s design principles or this file's
