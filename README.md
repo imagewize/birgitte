@@ -68,7 +68,7 @@ paths, allowlist, and firewall coexistence then need manual configuration.
 
 Phases 0–4 complete — the pipeline runs end to end and enforcement is live in
 **dry-run** (nftables, dedicated `inet birgitte` table; flip to `live` after
-the on-server attack replay). 60 tests pass. The Ansible role is published as
+the on-server attack replay). 136 tests pass. The Ansible role is published as
 `imagewize/birgitte-ansible-role` v1.0.0 (Galaxy import pending). Next: Phase 5
 (alerting), then live enforcement. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
