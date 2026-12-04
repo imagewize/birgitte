@@ -1,0 +1,99 @@
+# birgitte — roadmap
+
+Phased plan from empty repo to a guard that watches, judges, and acts.
+Each phase ends with something runnable and verifiable.
+
+## Status snapshot (2026-12-04)
+
+Phases 0–3 done: 43 tests pass, ruff clean. The pipeline runs end to end up to
+the verdict (`birgitte tail`); enforcement is dry-run-only until Phase 4.
+Key numbers: ~96k lines/s replay (ring kept 10k / dropped 190k at 200k lines),
+triage PR 1.000 on the 27-record labelled fixture, verdict ≈$1.60 per 100k
+requests (api mode), fail-open verified live. Dev commands and CLI reference:
+see `AGENTS.md` → "Current state".
+
+Next: Phase 4 (enforcement, dry-run first) and Phase 7 (Ansible role for
+Trellis) — the maintainer wants the Ansible part next.
+
+## Phase 0 — foundation (this commit)
+
+- [x] Repo skeleton: `README.md`, `docs/ROADMAP.md`
+- [x] `config.example.yaml` — log paths, buffer size, triage thresholds, gateway (local/api/hybrid), enforcement target, alert webhook
+- [x] `pyproject.toml` — Python 3.11+ chosen, Node ruled out (see AGENTS.md)
+- [x] `systemd/birgitte.service` + `systemd/install.sh` (unprivileged user, read-only on logs, key file 0600)
+- [x] `LICENSE` (MIT)
+- [x] `AGENTS.md`, `docs/MODELS.md`, `src/birgitte` CLI skeleton + smoke tests
+
+## Phase 1 — the watcher: log tailer
+
+- [x] Follow one or more nginx `access.log` files (combined + JSON formats), handle rotation via inode check (`src/birgitte/tailer.py`)
+- [x] Parse into structured records (`src/birgitte/logparse.py`); bounded ring buffer (default 10k lines) with drop-oldest (`src/birgitte/ringbuffer.py`)
+- [x] Emit normalized JSON lines to stdout (`birgitte tail`); `birgitte replay` for one-shot parsing
+- [x] Verify: replayed 200k-line synthetic log — 200,000 parsed, 0 errors, ~96k lines/s; ring kept=10,000 dropped=190,000 (drop-oldest confirmed); live `tail` smoke emitted 5/6 fixture lines + 1 parse error, clean SIGINT shutdown
+
+## Phase 2 — local triage (no LLM yet)
+
+- [x] Feature extraction: Shannon entropy of path/UA, scanner/tool UA signatures, critical/mild path signatures, per-IP request window, status-code mix, repeat-path (brute force), time-of-day baseline (`src/birgitte/features.py`, `src/birgitte/triage.py`)
+- [x] Scorer: tuned heuristics, weighted, threshold 1.0 (ONNX model stays optional — open question below)
+- [x] Batch suspicious lines (window 60s or N lines) for escalation — timer-driven `maybe_flush` so quiet periods still close batches
+- [x] Verify: labelled fixture 27 records (15 attack / 12 normal, `tests/fixtures/triage.labelled.jsonl`) → `birgitte score` reports **precision=1.000 recall=1.000 f1=1.000**; live tail smoke emitted a batch on the timer
+
+## Phase 3 — verdict model (local and/or API behind one localhost interface)
+
+- [x] Local mode (default): agent POSTs to `gateway.local_url` (Ollama/llama.cpp OpenAI-compatible, `ministral-3:3b`); no key anywhere
+- [x] API mode: agent POSTs to `gateway.api_url` (LiteLLM-style proxy holding the key); the agent never reads, holds, or sends a key
+- [x] Hybrid mode (`src/birgitte/verdict.py` `Judge`): local first; API when local verdict is `challenge` with confidence < 0.8 or the local call fails
+- [ ] Gateway key issued via Requesty/OpenRouter-style router with per-key monthly cap + alerts (api/hybrid only) — operational step, outside the agent
+- [x] Sanitizer (`src/birgitte/sanitizer.py`): keyed HMAC IP hashes (key in 0600 file, ephemeral in dev), query strings/cookies/raw stripped, fields truncated
+- [x] Structured verdict prompt + schema-validated parsing: `verdict: allow|challenge|block`, severity, confidence, reason, suggested_rule; `response_format: json_object`, temperature 0
+- [x] Batching keeps prompts small (max_prompt_records=50); fail-open on any gateway/verdict error (alert emitted, traffic flows)
+- [x] Verify: `birgitte judge --mock` on `tests/fixtures/verdict.sample.jsonl` → schema-valid verdicts in local and api mode; 342 prompt tokens for 3 records → est. **$1.60 per 100k requests** at $0.14/M (cap $10); live tail smoke with no model running emitted a fail-open alert and kept flowing
+
+## Phase 4 — enforcement (deterministic)
+
+- [ ] Dry-run mode first: verdicts logged, nothing blocked
+- [ ] nftables/ipset block via CLI with TTL (auto-expiry), allowlist for your own IPs
+- [ ] Optional: CrowdSec bouncer integration; optional: njs `js_access` 403 for per-request inline blocking
+- [ ] Audit log of every action taken (who/what/when/why, reversible)
+- [ ] Verify: attack replay from a test IP gets blocked in dry-run then live; allowlisted IP never blocked
+
+## Phase 5 — alerting ("sending a trump")
+
+- [ ] Webhook notifier: Telegram/Slack, severity-graded, rate-limited (no alert storms)
+- [ ] Daily/weekly digest of traffic pattern + incidents
+- [ ] Verify: webhook fires on seeded anomaly, digest renders
+
+## Phase 6 — hardening & tests
+
+- [x] Unit tests: parser, sanitizer, feature extractor, verdict schema/routing, tailer, triage — 43 passing
+- [ ] Integration test: fake log stream → triage → (mocked) LLM → enforcement dry-run (partially covered by `judge --mock`; needs the enforcement leg)
+- [x] Failure-mode tests: log rotation mid-stream, gateway down (fail-open + alert), malformed lines
+- [ ] Load test: sustained high request rate, confirm RAM stays flat (ring buffer) and latency unaffected (one-shot 200k-line replay at ~96k lines/s done; sustained test pending)
+- [ ] Security review of the agent itself: no secrets in memory/logs, minimal privileges, read-only FS access
+
+## Phase 7 — deployment: standalone Ansible Galaxy role (next up, alongside Phase 4)
+
+Decision (2026-12-04): the role is a **standalone Galaxy role**, not vendored into
+the Trellis repo. It lives in its own repo `~/code/birgitte-ansible-role` →
+`github.com/imagewize/birgitte-ansible-role`, Galaxy role **`imagewize.birgitte`**
+(following the `imagewize/trellis-wp-monitoring` precedent: role at repo root,
+`role_name`/`namespace` in `meta/main.yml`, MIT, consumed by Trellis via
+`galaxy.yml` with pinned `src:` + `version:`, then one guarded line in
+`server.yml`). The birgitte package stays in this repo; the role pip-installs
+it (`birgitte_pip_spec`, git URL until PyPI).
+
+- [x] Role scaffolded at `~/code/birgitte-ansible-role`: `meta/` (role_name `birgitte`, namespace `imagewize`), `defaults/` (every config var; log paths default to per-Trellis-site `{{ www_root }}/<site>/logs/access.log` from `wordpress_sites`; allowlist defaults to `ip_whitelist`), `tasks/` (user in `adm`, dirs, pip install, HMAC key 0600 from vault var or persisted seed, config + unit templates, enable/start), `handlers/`, `templates/` (config.yaml.j2, birgitte.service.j2, litellm proxy unit+config)
+- [x] `birgitte_local_model: true` → install Ollama, pull `ministral-3:3b`, `gateway.mode: local`; api/hybrid installs a LiteLLM proxy as a separate `birgitte-proxy` user (0600 key) so the agent user can never read it
+- [ ] Push to `imagewize/birgitte-ansible-role`, tag `v1.0.0`, Galaxy import → `imagewize.birgitte` (needs explicit go; not done)
+- [ ] Trellis wiring (user's call, not done): `galaxy.yml` entry + `- { role: imagewize.birgitte, when: birgitte_enabled | default(false), tags: [birgitte] }` in `server.yml` + `group_vars/<env>/birgitte.yml` with vaulted secrets
+- [ ] Keep `systemd/install.sh` in this repo as the non-Ansible fallback
+- [ ] Verify: `ansible-playbook --syntax-check` + template render check locally (done for scaffold); real run: `trellis provision --tags birgitte` against staging, then `systemctl status birgitte` + seeded attack line in a site access.log → batch + alert
+
+## Open questions
+
+- [x] Python vs Node runtime — Python 3.11+ (ONNX ecosystem, LiteLLM, systemd packaging); see AGENTS.md
+- [x] Verdict model: local on-box Mistral vs capped API — both, via `gateway.mode: local | api | hybrid`; default `local`; see docs/MODELS.md
+- [ ] Ship with heuristics-only triage, or bundle a small local model for offline mode?
+- [ ] Which enforcement first: nftables (simplest), CrowdSec (richest), or njs (closest to the request)?
+- [ ] Multi-site support: one agent per vhost, or one agent tailing many logs with per-site baselines?
+- [ ] Publish to PyPI/npm under `birgitte` (name is free on both) or keep GitHub-only?

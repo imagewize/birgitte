@@ -1,0 +1,72 @@
+# birgitte example configuration.
+# Copy to /etc/birgitte/config.yaml and adjust. Never commit real secrets here.
+
+watcher:
+  # One or more nginx access logs to follow (combined and/or JSON format;
+  # format is auto-detected per line, so mixed streams are fine).
+  log_paths:
+    - /var/log/nginx/access.log
+  ring_buffer_lines: 10000      # bounded ring buffer, drop-oldest
+  rotation_check_interval_s: 5  # inode check to survive logrotate
+
+triage:
+  window_seconds: 60            # suspicious lines batch into this window
+  batch_max_lines: 50           # ...or this many lines, whichever comes first
+  thresholds:
+    path_entropy: 4.5           # Shannon entropy above this is suspicious
+    ua_entropy: 4.0
+    requests_per_ip_per_window: 120
+    repeat_path_per_ip: 3       # same ip+method+path N times in a window = brute force
+    error_mix: 0.7              # fraction of 4xx/5xx in an IP's window
+    error_mix_min_requests: 5
+    suspicion_threshold: 1.0    # score >= this -> suspicious, joins the escalation batch
+  # Optional local ONNX model for the per-request scorer (offline mode).
+  # null = tuned heuristics only. Ceiling: 3B Q4 (~2.5 GB), 4 GB+ boxes only.
+  # This is the cheap scorer, NOT the verdict LLM — see gateway.* below.
+  onnx_model_path: null
+
+gateway:
+  # The agent always posts to a localhost URL speaking the OpenAI chat shape —
+  # swap the backend, not the code. See docs/MODELS.md.
+  #   local  (default) — local inference server on this box (Ollama or
+  #            llama.cpp) serving an Apache-2.0 Mistral model. No API key, no
+  #            spend, nothing leaves the machine.
+  #   api    — local LiteLLM-style proxy holds the API key (chmod 600 file or
+  #            env var) and forwards to a capped router (Requesty/OpenRouter-
+  #            style). The agent never sees the key.
+  #   hybrid — local first; a batch goes to the API when the local verdict is
+  #            "challenge" with confidence < 0.8, or when the local call fails.
+  mode: local
+  local_url: http://127.0.0.1:11434/v1  # local/hybrid: Ollama OpenAI-compatible endpoint
+  api_url: http://127.0.0.1:4000        # api/hybrid: LiteLLM-style proxy holding the key
+  model: ministral-3:3b                 # local: ministral-3:3b (Apache-2.0, ~2.1 GB Q4_K_M)
+  api_model: deepseek-chat               # api/hybrid
+  api_key_file: null                     # api/hybrid only; read by the local proxy only
+  timeout_s: 10
+  max_prompt_records: 50                 # cap batch size in the prompt
+  api_price_per_million_tokens: 0.14     # cost estimate only; hard cap is on the gateway key
+  spend_cap_usd_monthly: 10              # api/hybrid only, enforced at the router
+
+sanitizer:
+  # Applied before anything leaves the box.
+  hash_ips: true                # keyed HMAC; key stays local, never shipped
+  hmac_key_file: /etc/birgitte/hmac.key
+  strip_cookies: true
+  drop_query_strings: true
+  drop_bodies: true
+
+enforcement:
+  mode: dry-run                 # dry-run | live — Phase 4 starts in dry-run
+  target: nftables              # nftables | crowdsec | njs
+  block_ttl_seconds: 3600       # auto-expiry on every block
+  allowlist_ips: []             # operator IPs — never blocked, e.g. [203.0.113.10]
+  audit_log: /var/lib/birgitte/audit.log
+
+alerts:
+  webhook_url: https://hooks.example.invalid/CHANGEME  # Telegram/Slack/email
+  rate_limit_per_minute: 10     # no alert storms
+  digest: daily                 # off | daily | weekly
+
+agent:
+  fail_open: true               # on crash or LLM timeout: keep traffic flowing + alert
+  log_level: INFO

@@ -1,0 +1,140 @@
+# AGENTS.md — birgitte
+
+House rules for any AI agent working in this repo. The README is the vision;
+this file is how we build it. When in doubt, the README's design principles win.
+
+## What this project is
+
+**birgitte** is an AI sentry that tails nginx `access.log` (locally or from a
+reverse proxy), triages requests with a cheap local scorer, escalates only
+anomalies to an LLM through a capped gateway, and enforces verdicts
+deterministically (nftables/ipset, CrowdSec, or njs 403). Named after
+Birgitte Silverbow, Warder of the Wheel of Time.
+
+Pipeline: `access.log → tailer (ring buffer) → local triage → LLM verdict
+(via localhost gateway) → deterministic enforcement + alerts`.
+
+## Current state — Phases 0–3 done (2026-12-04)
+
+The pipeline is live end to end up to the verdict; enforcement (Phase 4) is
+next and nothing blocks yet (`enforcement.mode: dry-run`).
+
+`tail → parse → ring buffer → heuristic triage → suspicious batch → sanitizer → verdict → JSON on stdout`
+
+CLI subcommands (all runnable today):
+
+- `birgitte check --config config.example.yaml` — validate config
+- `birgitte replay --log <file>` — one-shot parse, rate + ring-buffer stats
+- `birgitte score --fixture tests/fixtures/triage.labelled.jsonl` — triage PR report (currently 1.000/1.000/1.000)
+- `birgitte judge --config … --fixture tests/fixtures/verdict.sample.jsonl --mock` — verdict + token/cost report, no server needed
+- `birgitte tail --config …` — follow logs; emits record JSON, `{"type":"verdict"}`, `{"type":"alert"}` lines
+
+Measured: ~96k lines/s replay (200k lines; ring kept 10k, dropped 190k); triage
+precision/recall 1.000 on the 27-record labelled fixture; verdict prompt ≈342
+tokens for 3 records ≈ $1.60 per 100k requests at $0.14/M (api mode); fail-open
+verified live (gateway down → alert, traffic flows).
+
+Dev setup:
+
+```
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/bin/pytest -q && .venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
+```
+
+## Non-negotiable design principles
+
+1. **RAM budget first.** Agent process targets < 300 MB. Local models (the
+   ONNX triage scorer or a local verdict LLM) cap at 3B Q4 (~2.5 GB) and only
+   run on 4 GB+ boxes. Local verdict inference is the default; the capped API
+   gateway is the fallback, not the other way around.
+2. **Key hygiene.** In `api`/`hybrid` mode the LLM API key lives in a
+   `chmod 600` file or env var, read only by a tiny localhost proxy
+   (LiteLLM-style). The agent calls `http://localhost:<port>` and never holds
+   or logs the key. Keys come from a gateway with per-key spend caps. In
+   `local` mode (default) there is no key at all — an Apache-2.0 Mistral model
+   served by Ollama/llama.cpp on the same box answers on localhost.
+3. **Privacy by default.** Hash/pseudonymize IPs (keyed HMAC, local-only
+   key), strip cookies, truncate or drop query strings and bodies before
+   anything leaves the box.
+4. **Deterministic enforcement.** Blocking is a firewall rule or a 403 —
+   reversible, auditable, instant. The LLM recommends; it never sits in the
+   request path.
+5. **Fail-safe.** On agent crash or LLM timeout: fail-open (keep traffic
+   flowing) + alert, unless explicitly configured otherwise.
+
+## Runtime and layout
+
+- **Runtime: Python 3.11+** (`pyproject.toml`). Picked for the ONNX runtime
+  ecosystem, LiteLLM, and systemd packaging. Do not introduce Node.
+- Layout (create as you go, per the roadmap):
+
+```
+birgitte/
+├── AGENTS.md            ← this file
+├── README.md
+├── docs/
+│   ├── ROADMAP.md       ← phased plan
+│   └── MODELS.md        ← local vs API verdict-model modes
+├── pyproject.toml
+├── config.example.yaml
+├── src/birgitte/        ← cli, config, logparse, ringbuffer, tailer, features, triage, sanitizer, verdict
+├── systemd/             ← birgitte.service + install.sh (unprivileged user, read-only logs, key 0600)
+├── tests/               ← fixtures (sample log, labelled triage set, verdict sample) + unit tests
+└── LICENSE              ← MIT
+```
+
+## Working rules
+
+- **Phases are the unit of work.** Follow `docs/ROADMAP.md`. Each phase ends
+  runnable and verifiable — no phase is "done" without its verification step
+  executed and its output read (parse-rate report, precision/recall report,
+  block replay, cost measurement, RAM-flat load test).
+- **Dry-run before enforcement.** Phase 4 starts in dry-run; nothing blocks
+  until the attack-replay verification passes.
+- **Every enforcement action is audit-logged** (what/when/why, reversible)
+  and covered by an allowlist for operator IPs.
+- **Tests:** 43 unit tests currently cover parser, sanitizer, features, verdict
+  schema + mode routing, tailer rotation, triage scoring/batching. Still owed
+  (Phase 6): full integration test fake-log → triage → mocked LLM → enforcement
+  dry-run, and a sustained RAM-flat load test. Failure-mode coverage so far:
+  log rotation mid-stream, gateway down (fail-open), malformed lines.
+- **Deployment:** on Trellis-managed client servers install via the standalone
+  Galaxy role `imagewize.birgitte` (repo `~/code/birgitte-ansible-role`,
+  consumed through the Trellis `galaxy.yml` — never vendored into the Trellis
+  repo). `systemd/install.sh` remains the non-Ansible fallback.
+- **No secrets in code, logs, or memory dumps.** Sanitizer runs before any
+  outbound call; verify with tests.
+- **Style:** standard Python (ruff for lint/format), type hints throughout,
+  structured logging (stdlib `logging`, JSON lines to stdout). Docstrings on
+  public functions; comments describe behavior, not deliberation.
+- **Commits:** small, one phase-step each, message in imperative mood.
+- **Never edit `README.md`'s design principles or this file's
+  "Non-negotiable" section** without an explicit human decision recorded in
+  the commit message.
+
+## Resolved decisions
+
+- **Runtime:** Python 3.11+ (`pyproject.toml`); Node ruled out (ONNX runtime,
+  LiteLLM, systemd packaging).
+- **Verdict model:** local on-box Mistral (Ollama/llama.cpp, Apache-2.0,
+  `ministral-3:3b` default) **and** capped API — both behind the same
+  localhost gateway interface, selected by `gateway.mode: local | api |
+  hybrid`. Default mode: `local`. See `docs/MODELS.md`.
+
+## Open decisions (resolve in order, record the choice in the roadmap)
+
+1. First enforcement target (decide before Phase 4): nftables (simplest),
+   CrowdSec (richest), or njs (closest to the request)?
+2. Heuristics-only triage, or bundle a small ONNX model for offline mode?
+3. Multi-site: one agent per vhost, or one agent tailing many logs with
+   per-site baselines?
+4. Publish to PyPI as `birgitte` or keep GitHub-only?
+
+## Verification checklist before claiming done
+
+- Relevant tests pass (`pytest`), run fresh, output read.
+- `ruff check src tests` and `ruff format --check src tests` are clean.
+- `birgitte check --config config.example.yaml` exits 0.
+- The phase's roadmap verification step was executed, not assumed.
+- No API keys, IPs, cookies, or query strings in any committed fixture,
+  log sample, or test output.

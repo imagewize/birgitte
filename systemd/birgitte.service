@@ -1,0 +1,27 @@
+[Unit]
+Description=birgitte — AI sentry watching nginx access logs
+Documentation=https://github.com/jasperfrumau/birgitte
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=birgitte
+Group=birgitte
+# adm group grants read access to /var/log/nginx on Debian/Ubuntu
+SupplementaryGroups=adm
+ExecStart=/usr/local/bin/birgitte tail --config /etc/birgitte/config.yaml
+Restart=on-failure
+RestartSec=5s
+
+# Hardening: read-only filesystem except the state dir; the agent only ever
+# needs to read logs and write its own state/audit files.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths=/var/lib/birgitte
+
+[Install]
+WantedBy=multi-user.target
