@@ -23,5 +23,12 @@ PrivateTmp=true
 PrivateDevices=true
 ReadWritePaths=/var/lib/birgitte
 
+# Enforcement (live mode): the agent adds/deletes elements in its own
+# `inet birgitte` nft table over netlink, which needs CAP_NET_ADMIN. Scoped to
+# exactly this capability; works with NoNewPrivileges=true above. Keep in sync
+# with the imagewize.birgitte Ansible role's unit template.
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+
 [Install]
 WantedBy=multi-user.target
