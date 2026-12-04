@@ -91,10 +91,10 @@ it (`birgitte_pip_spec`, git URL until PyPI).
 
 - [x] Role scaffolded at `~/code/birgitte-ansible-role`: `meta/` (role_name `birgitte`, namespace `imagewize`), `defaults/` (every config var; log paths default to per-Trellis-site `{{ www_root }}/<site>/logs/access.log` from `wordpress_sites`; allowlist defaults to `ip_whitelist`), `tasks/` (user in `adm`, dirs, pip install, HMAC key 0600 from vault var or persisted seed, config + unit templates, enable/start), `handlers/`, `templates/` (config.yaml.j2, birgitte.service.j2, litellm proxy unit+config)
 - [x] `birgitte_local_model: true` → install Ollama, pull `ministral-3:3b`, `gateway.mode: local`; api/hybrid installs a LiteLLM proxy as a separate `birgitte-proxy` user (0600 key) so the agent user can never read it
-- [ ] Push to `imagewize/birgitte-ansible-role`, tag `v1.0.0`, Galaxy import → `imagewize.birgitte` (needs explicit go; not done)
-- [ ] Trellis wiring (user's call, not done): `galaxy.yml` entry + `- { role: imagewize.birgitte, when: birgitte_enabled | default(false), tags: [birgitte] }` in `server.yml` + `group_vars/<env>/birgitte.yml` with vaulted secrets
+- [x] `imagewize/birgitte` pushed, tagged `v0.1.0` (2026-12-04). `imagewize/birgitte-ansible-role` tagged `v1.0.0` locally; push + Galaxy import on galaxy.ansible.com pending (user-side click; no token in chat)
+- [x] Trellis wiring on branch `birgitte-wiring` (2026-12-04): `galaxy.yml` pinned entry (git src until Galaxy import, then switch to `src: imagewize.birgitte`), guarded `server.yml` line `when: birgitte_enabled | default(false)` tags `[birgitte]`, `group_vars/all/birgitte.yml` (vault placeholders) + `group_vars/development/birgitte.yml` (enabled for the dev VM)
 - [ ] Keep `systemd/install.sh` in this repo as the non-Ansible fallback
-- [ ] Verify: `ansible-playbook --syntax-check` + template render check locally (done for scaffold); real run: `trellis provision --tags birgitte` against staging, then `systemctl status birgitte` + seeded attack line in a site access.log → batch + alert
+- [x] Local verification: `ansible-playbook server.yml -i hosts/development -e env=development --syntax-check` clean; role vendored as `imagewize.birgitte`; config/unit templates render checked. Real run pending: dev VM (192.168.56.5) is down — `vagrant up`, then `trellis provision development --tags birgitte`, `systemctl status birgitte`, seeded attack line in a site access.log → batch + verdict + dry-run enforcement in audit.log
 
 ## Open questions
 
