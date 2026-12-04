@@ -16,7 +16,7 @@ Status key: **fixed** = landed on branch `fix/review-batch-1` with tests;
 | # | Finding | Status |
 |---|---|---|
 | 1 | Tailer read from byte 0 on startup, so a restart replayed the whole log and triage (wall-clock windows) saw history as one burst → false `ip_rate`/`repeat_path`/`error_mix`, old attacks re-blocked. | **fixed** — `start_at_end` (default on); later-appearing and rotated files read from 0. Triage still uses wall-clock `now`; fine for a live stream. |
-| 2 | Batch-level `block` blocks **every** IP in the batch. The LLM only sees HMAC hashes, so it can't name the attacker; one false-positive record in the same window gets a legitimate visitor blocked. No confidence floor either. | **todo** — needs a design decision (see below). |
+| 2 | Batch-level `block` blocked **every** IP in the batch; the LLM only sees HMAC hashes and could not name the attacker, and there was no confidence floor. | **fixed** — verdict returns `offenders` (IP hashes); only those are blocked. No offenders named → only IPs with own triage score ≥ `fallback_min_ip_score` (1.5). `min_confidence` (0.7) gates all blocks. Hallucinated hashes match nothing. Skips and spared-IP counts are audit-logged. |
 | 3 | No default protection against self-lockout; loopback/private IPs were blockable. Behind a proxy/CDN `remote_addr` is the proxy → one verdict = outage. | **fixed** — protected ranges skipped (`protect_private_ranges`, default true). Host's own public IP and a public-IP proxy still need `allowlist_ips`. |
 | 4 | `systemd/birgitte.service` runs unprivileged with `NoNewPrivileges=true` and no `CAP_NET_ADMIN`, so live `nft` calls fail (fail-open, but nothing is ever blocked). | **todo** |
 
@@ -54,7 +54,7 @@ Status key: **fixed** = landed on branch `fix/review-batch-1` with tests;
 
 ## Todos (suggested order)
 
-1. [ ] **#2 Verdict attribution.** Choose one: (a) prompt returns the offending
+1. [x] **#2 Verdict attribution** (done: option c, both). (a) prompt returns the offending
    IP hashes and the agent maps hash → IP; (b) block only IPs whose own triage
    score/reasons clear a bar; (c) both. Add `enforcement.min_confidence`.
    Test: batch with one attacker + one false-positive IP blocks only the attacker.
