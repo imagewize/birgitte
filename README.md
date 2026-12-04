@@ -60,10 +60,17 @@ Checking a deployed agent and proving the pipeline end to end:
 
 ## Status
 
-Phases 0–4 complete — the pipeline runs end to end and enforcement is live in
-**dry-run** (nftables, dedicated `inet birgitte` table; flip to `live` after
-the on-server attack replay). The Ansible role is `imagewize/birgitte-ansible-role`
-(Galaxy import pending). Next: Phase 5 (alerting), then live enforcement. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Phases 0–4 are complete and the pipeline has been verified end to end on a
+production Trellis server (2026-12-04): real scanner requests produced a
+`block` verdict from the Mistral API (through a loopback nginx proxy that holds
+the key) and a dry-run enforcement entry in the audit log. Enforcement
+(nftables, dedicated `inet birgitte` table) is in **dry-run** there and stays
+so until a soak period on normal traffic shows no false positives; then it
+flips to `live`. The Ansible role is
+[`imagewize/birgitte-ansible-role`](https://github.com/imagewize/birgitte-ansible-role),
+installed from its git tag. Next: live enforcement, then Phase 5 (alerting) and
+Phase 6 (hardening and load tests). See [docs/ROADMAP.md](docs/ROADMAP.md) and
+[docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ## License
 
