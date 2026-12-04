@@ -1,0 +1,6 @@
+203.0.113.10 - - [04/Dec/2026:10:15:30 +0000] "GET /index.html HTTP/1.1" 200 1234 "-" "Mozilla/5.0 (X11; Linux x86_64)"
+203.0.113.11 - - [04/Dec/2026:10:15:31 +0000] "POST /wp-login.php HTTP/1.1" 404 189 "https://example.com/login" "python-requests/2.32.3"
+198.51.100.23 - - [04/Dec/2026:10:15:32 +0000] "GET /admin/config.php HTTP/1.0" 404 153 "-" "sqlmap/1.7.5"
+203.0.113.10 - - [04/Dec/2026:10:15:33 +0000] "GET /uploads/photo.jpg HTTP/1.1" 304 - "-" "Mozilla/5.0"
+{"time":"2026-12-04T10:15:34Z","remote_addr":"203.0.113.12","request":"GET /api/v1/users HTTP/2.0","status":200,"body_bytes_sent":512,"http_referer":"-","http_user_agent":"curl/8.5.0","request_time":0.012}
+this is not a log line

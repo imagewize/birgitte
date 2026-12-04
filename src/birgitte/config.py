@@ -1,0 +1,53 @@
+"""Load and validate birgitte's YAML config."""
+
+from pathlib import Path
+
+import yaml
+
+REQUIRED_SECTIONS = ("watcher", "triage", "gateway", "sanitizer", "enforcement", "alerts", "agent")
+GATEWAY_MODES = ("local", "api", "hybrid")
+ENFORCEMENT_MODES = ("dry-run", "live")
+
+
+class ConfigError(Exception):
+    pass
+
+
+def load_config(path) -> dict:
+    path = Path(path)
+    try:
+        cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise ConfigError(f"{path}: no such file") from exc
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{path}: invalid YAML: {exc}") from exc
+    if not isinstance(cfg, dict):
+        raise ConfigError(f"{path}: top level must be a mapping")
+    missing = [s for s in REQUIRED_SECTIONS if s not in cfg]
+    if missing:
+        raise ConfigError(f"{path}: missing sections: {', '.join(missing)}")
+
+    gw = cfg["gateway"]
+    mode = gw.get("mode", "local")
+    if mode not in GATEWAY_MODES:
+        raise ConfigError(f"gateway.mode must be one of {GATEWAY_MODES}, got {mode!r}")
+    if mode == "local" and gw.get("api_key_file"):
+        raise ConfigError("gateway.mode=local but api_key_file is set — local mode has no key")
+    if mode == "local" and not gw.get("local_url"):
+        raise ConfigError("gateway.mode=local requires gateway.local_url (Ollama/llama.cpp)")
+    if mode == "api" and not gw.get("api_url"):
+        raise ConfigError("gateway.mode=api requires gateway.api_url (LiteLLM-style proxy)")
+    if mode == "hybrid" and not (gw.get("local_url") and gw.get("api_url")):
+        raise ConfigError("gateway.mode=hybrid requires both gateway.local_url and gateway.api_url")
+
+    w = cfg["watcher"]
+    if not isinstance(w.get("log_paths"), list) or not w["log_paths"]:
+        raise ConfigError("watcher.log_paths must be a non-empty list")
+    ring = w.get("ring_buffer_lines", 10000)
+    if not isinstance(ring, int) or ring <= 0:
+        raise ConfigError("watcher.ring_buffer_lines must be a positive int")
+
+    en = cfg["enforcement"]
+    if en.get("mode", "dry-run") not in ENFORCEMENT_MODES:
+        raise ConfigError(f"enforcement.mode must be one of {ENFORCEMENT_MODES}")
+    return cfg
