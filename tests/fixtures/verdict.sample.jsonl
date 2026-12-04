@@ -1,0 +1,3 @@
+{"ts":"2026-12-04T10:20:01+00:00","ip":"198.51.100.7","method":"GET","path":"/product?id=1 UNION SELECT","proto":"HTTP/1.1","status":500,"bytes":210,"referer":null,"ua":"sqlmap/1.7.5","source":"fixture","raw":"..."}
+{"ts":"2026-12-04T10:20:02+00:00","ip":"198.51.100.11","method":"GET","path":"/.env","proto":"HTTP/1.1","status":404,"bytes":153,"referer":null,"ua":"Mozilla/5.0","source":"fixture","raw":"..."}
+{"ts":"2026-12-04T10:20:03+00:00","ip":"198.51.100.66","method":"POST","path":"/wp-login.php","proto":"HTTP/1.1","status":404,"bytes":189,"referer":"https://example.com/wp-login.php?redirect_to=/","ua":"Mozilla/5.0","source":"fixture","raw":"..."}
