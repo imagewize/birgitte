@@ -61,8 +61,13 @@ Ansible part next.
 - [x] Audit log of every action taken (JSON lines: ts/action/ip/mode/ttl/reason/verdict, reversible
   via TTL + `birgitte enforce --action unblock`)
 - [x] Verify: attack replay from a test IP blocked in dry-run — integration test fake log → triage
-  → mocked LLM → enforcement dry-run (`tests/test_enforcement.py`), allowlisted IP never blocked.
-  Live-mode block on the server still pending (needs the box; dry-run is the shipping default)
+  → mocked LLM → enforcement dry-run (`tests/test_enforcement.py`), allowlisted IP never blocked
+- [x] Verify live on the dev VM (2026-12-04, Lima imagewize.com, 8 GiB): `trellis provision --tags
+  birgitte development` green; seeded sqlmap line → local ministral-3:3b verdict
+  `block/critical` → dry-run enforcement action in journal + `/var/lib/birgitte/audit.log`
+  with `would_run: nft add element inet birgitte blocked4 { 198.51.100.23 timeout 3600s }`.
+  Live-mode block still pending: flip `enforcement.mode: live` only after a live attack replay
+  on a production box
 
 ## Phase 5 — alerting ("sending a trump")
 
@@ -94,7 +99,8 @@ it (`birgitte_pip_spec`, git URL until PyPI).
 - [x] `imagewize/birgitte` pushed, tagged `v0.1.0` (2026-12-04). `imagewize/birgitte-ansible-role` tagged `v1.0.0` locally; push + Galaxy import on galaxy.ansible.com pending (user-side click; no token in chat)
 - [x] Trellis wiring on branch `birgitte-wiring` (2026-12-04): `galaxy.yml` pinned entry (git src until Galaxy import, then switch to `src: imagewize.birgitte`), guarded `server.yml` line `when: birgitte_enabled | default(false)` tags `[birgitte]`, `group_vars/all/birgitte.yml` (vault placeholders) + `group_vars/development/birgitte.yml` (enabled for the dev VM)
 - [ ] Keep `systemd/install.sh` in this repo as the non-Ansible fallback
-- [x] Local verification: `ansible-playbook server.yml -i hosts/development -e env=development --syntax-check` clean; role vendored as `imagewize.birgitte`; config/unit templates render checked. Real run pending: dev VM (192.168.56.5) is down — `vagrant up`, then `trellis provision development --tags birgitte`, `systemctl status birgitte`, seeded attack line in a site access.log → batch + verdict + dry-run enforcement in audit.log
+- [x] Local verification: `ansible-playbook server.yml -i hosts/development -e env=development --syntax-check` clean; config/unit templates render checked
+- [x] Real run on the dev VM (2026-12-04, Lima `imagewize.com` @ 127.0.0.1, 8 GiB): `trellis provision --tags birgitte development` green (user in adm+www-data, python3-pip, nftables, HMAC key 0600 on-server, config+unit, ollama + ministral-3:3b); `systemctl status birgitte` active, tailing 4 site logs; seeded attack line → verdict + dry-run enforcement in audit.log (see Phase 4). Role fixes found by this run: pip3 prerequisite, controller-side lookup bug, web-group log perms
 
 ## Open questions
 
