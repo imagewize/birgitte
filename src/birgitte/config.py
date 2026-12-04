@@ -144,6 +144,11 @@ def load_config(path) -> dict:
     ttl = en.get("block_ttl_seconds", 3600)
     if not isinstance(ttl, int) or ttl <= 0:
         raise ConfigError("enforcement.block_ttl_seconds must be a positive int")
+    ports = en.get("block_ports", [80, 443])
+    if not isinstance(ports, list) or any(
+        isinstance(x, bool) or not isinstance(x, int) or not 1 <= x <= 65535 for x in ports
+    ):
+        raise ConfigError("enforcement.block_ports must be a list of ports 1-65535 (empty = all ports)")
     _validate_privacy(cfg, mode)
     _validate_agent(cfg)
     for key in ("min_confidence", "fallback_min_ip_score"):

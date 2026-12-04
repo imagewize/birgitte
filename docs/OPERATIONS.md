@@ -133,5 +133,13 @@ dry-run, which is expected; the audit log is the record until `live`.
   counted, and that the `birgitte` user can read it (log `0640`, group
   `www-data`).
 
+A live block drops only web traffic (tcp and udp, ports from
+`enforcement.block_ports`, default 80 and 443) from the offender, so SSH and
+other services stay reachable even if an operator IP is blocked by mistake.
+Set `block_ports: []` to drop all traffic from a blocked address instead.
+Before the first live run, check the generated rules parse on the host:
+`sudo nft -c -f <script>` (the script is what `_ensure_ruleset` sends to
+`nft -f -`; in dry-run it is not applied).
+
 Flip `enforcement.mode` to `live` only after this passes and the dry-run audit
 log has shown sensible decisions over normal traffic for a while.

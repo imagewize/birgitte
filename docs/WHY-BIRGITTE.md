@@ -9,7 +9,7 @@ with different brains:
 | Watches | auth logs / filtered access.log lines | the full nginx `access.log` (combined + JSON), per site |
 | Brain | static regex filters + counters | cheap local heuristics first; only anomalies go to a verdict LLM (local Mistral by default) |
 | Decides | "N matches of this regex in T seconds → ban" | structured verdict per batch: allow / challenge / block + reason + confidence |
-| Blocks with | iptables chains (`f2b-*`) | its own nftables table (`inet birgitte`) with TTL auto-expiry |
+| Blocks with | iptables chains (`f2b-*`) | its own nftables table (`inet birgitte`), web ports only (80/443 by default, SSH untouched), TTL auto-expiry |
 | Reversible | manual `unban` | TTL expiry + `birgitte enforce --action unblock`; every action audit-logged |
 | Operator safety | `ignoreip` | allowlist (defaults to Trellis `ip_whitelist`) — never blocked, by IP or CIDR |
 | Failure mode | keeps running (no external deps) | fail-open: on crash/timeout traffic flows + alert fires |

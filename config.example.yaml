@@ -66,6 +66,7 @@ enforcement:
   mode: dry-run                 # dry-run | live — nothing blocks until the attack replay passes live
   target: nftables              # nftables (crowdsec/njs later)
   block_ttl_seconds: 3600       # auto-expiry on every block; reversible via `birgitte enforce --action unblock`
+  block_ports: [80, 443]        # a block drops only these ports (tcp+udp) from the offender, so SSH stays reachable; [] = drop all traffic from it
   allowlist_ips: []             # operator IPs — never blocked, e.g. [203.0.113.10]
   protect_private_ranges: true  # never block loopback/RFC1918/link-local (host, LAN, reverse proxy)
   min_confidence: 0.7           # a block verdict below this blocks nobody (audit-logged as skipped)

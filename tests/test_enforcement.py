@@ -92,21 +92,58 @@ def test_allowlist_never_blocked(tmp_path):
 
 
 def test_live_block_bootstraps_table_then_adds_element(tmp_path):
-    # first call (list table) says missing -> bootstrap; then add element
-    runner = FakeRunner(results=[FakeProc(1, stderr="No such file"), FakeProc(0), FakeProc(0)])
+    runner = FakeRunner(results=[FakeProc(0), FakeProc(0)])  # bootstrap ok, add ok
     enf = make_enforcer(tmp_path, runner=runner, mode="live")
     action = enf.block(ATTACK_IP, reason="attack")
     assert action["ok"] is True
     cmds = [c[0] for c in runner.calls]
-    assert cmds[0][:3] == ["list", "table", "inet"]
-    assert cmds[1] == ["-f", "-"]
-    bootstrap = runner.calls[1][1]
+    assert cmds[0] == ["-f", "-"]
+    bootstrap = runner.calls[0][1]
     assert "add table inet birgitte" in bootstrap
     assert "hook input priority -10" in bootstrap
     assert "blocked4" in bootstrap and "blocked6" in bootstrap
-    assert cmds[2][0:3] == ["add", "element", "inet"]
-    assert cmds[2][3] == "birgitte" and cmds[2][4] == "blocked4"
-    assert ATTACK_IP in cmds[2][5] and "timeout 3600s" in cmds[2][5]
+    assert "flush chain inet birgitte input" in bootstrap
+    assert cmds[1][0:3] == ["add", "element", "inet"]
+    assert cmds[1][3] == "birgitte" and cmds[1][4] == "blocked4"
+    assert ATTACK_IP in cmds[1][5] and "timeout 3600s" in cmds[1][5]
+
+
+def _rules(runner):
+    return [l for l in runner.calls[0][1].splitlines() if l.startswith("add rule")]
+
+
+def test_default_rules_drop_only_web_ports_never_ssh(tmp_path):
+    runner = FakeRunner()
+    make_enforcer(tmp_path, runner=runner, mode="live").block(ATTACK_IP)
+    rules = _rules(runner)
+    assert len(rules) == 4  # {ip, ip6} x {tcp, udp}
+    for r in rules:
+        assert "dport { 80, 443 } drop" in r
+        assert "22" not in r.replace("@blocked", "")
+    assert not any(r.endswith("saddr @blocked4 drop") for r in rules)
+
+
+def test_block_ports_configurable(tmp_path):
+    runner = FakeRunner()
+    make_enforcer(tmp_path, runner=runner, mode="live", block_ports=[8080]).block(ATTACK_IP)
+    assert all("dport { 8080 } drop" in r for r in _rules(runner))
+
+
+def test_empty_block_ports_restores_drop_all(tmp_path):
+    runner = FakeRunner()
+    make_enforcer(tmp_path, runner=runner, mode="live", block_ports=[]).block(ATTACK_IP)
+    assert _rules(runner) == [
+        "add rule inet birgitte input ip saddr @blocked4 drop",
+        "add rule inet birgitte input ip6 saddr @blocked6 drop",
+    ]
+
+
+def test_ruleset_applied_once_per_process(tmp_path):
+    runner = FakeRunner()
+    enf = make_enforcer(tmp_path, runner=runner, mode="live")
+    enf.block(ATTACK_IP)
+    enf.block("198.51.100.24")
+    assert [c[0] for c in runner.calls].count(["-f", "-"]) == 1
 
 
 def test_live_block_ipv6_uses_blocked6(tmp_path):
