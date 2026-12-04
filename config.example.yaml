@@ -49,7 +49,9 @@ gateway:
   timeout_s: 10
   max_prompt_records: 50                 # cap batch size in the prompt
   api_price_per_million_tokens: 0.14     # cost estimate only; hard cap is on the gateway key
-  spend_cap_usd_monthly: 10              # api/hybrid only, enforced at the router
+  spend_cap_usd_monthly: 10              # soft cap on the agent's own estimate; the provider key limit stays the hard cap
+  spend_cap_action: warn                 # warn: log once when passed | fail-open: also stop api calls (alert, traffic flows)
+  usage_file: /var/lib/birgitte/usage.json  # running calls/tokens/est. cost per day and month; see `birgitte usage`
 
 sanitizer:
   # Applied before anything leaves the box.

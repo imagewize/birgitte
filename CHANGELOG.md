@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0 — 2026-12-04
+
+### Added
+
+- **Runtime API usage tracking** (#13). Every verdict event now carries a
+  `usage` object (`calls`, `prompt_tokens`, `completion_tokens`,
+  `unknown_usage_calls`, `est_cost_usd`; hybrid batches sum both legs). Running
+  totals per UTC day and month are kept in `gateway.usage_file`
+  (default `/var/lib/birgitte/usage.json`, atomic writes) and survive restarts.
+  A response without `usage` still counts the call (tokens unknown, cost 0).
+  Only api calls carry an estimated cost.
+- `{"type":"usage"}` summary line on start and at each UTC day change.
+- `gateway.spend_cap_usd_monthly` is now a soft cap read by the agent: passing
+  it logs one warning alert per month. `gateway.spend_cap_action: fail-open`
+  also stops api calls (alert per batch, traffic keeps flowing; hybrid keeps
+  the local verdict) until the month rolls over. Default `warn`.
+- `birgitte usage --config … [--json]` prints today / month-to-date totals.
+
+Estimates only: the provider invoice stays authoritative and the key's limit
+in the provider console remains the hard cap.
+
 ## 0.2.1 — 2026-12-04
 
 ### Fixed

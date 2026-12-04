@@ -28,6 +28,7 @@ CLI subcommands (all runnable today):
 - `birgitte score --fixture tests/fixtures/triage.labelled.jsonl` — triage PR report (currently 1.000/1.000/1.000)
 - `birgitte judge --config … --fixture tests/fixtures/verdict.sample.jsonl --mock` — verdict + token/cost report, no server needed
 - `birgitte enforce --config … --action block|unblock|list --ip <ip>` — manual, audit-logged, TTL'd (dry-run by default)
+- `birgitte usage --config …` — today / month-to-date calls, tokens, est. cost (state in `gateway.usage_file`)
 - `birgitte tail --config …` — follow logs; emits record JSON, `{"type":"verdict"}`, `{"type":"enforcement"}`, `{"type":"alert"}` lines
 
 Measured: ~96k lines/s replay (200k lines; ring kept 10k, dropped 190k); triage

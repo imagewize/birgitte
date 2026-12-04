@@ -14,6 +14,7 @@ from birgitte.ringbuffer import RingBuffer
 from birgitte.sanitizer import load_sanitizer, sanitize_batch
 from birgitte.tailer import LogTailer, replay_file
 from birgitte.triage import Batch, TriageEngine, evaluate_rows
+from birgitte.usage import DEFAULT_USAGE_FILE, UsageTracker, load_usage
 from birgitte.verdict import (
     GatewayError,
     Judge,
@@ -110,6 +111,31 @@ def _cmd_judge(args) -> int:
     return 0
 
 
+def _cmd_usage(args) -> int:
+    cfg = load_config(args.config)
+    gw = cfg["gateway"]
+    path = gw.get("usage_file", DEFAULT_USAGE_FILE)
+    tracker = UsageTracker.from_config(gw)  # read-only here: never saves
+    tracker.data = load_usage(path)
+    out = tracker.summary()
+    out["usage_file"] = path
+    if args.json:
+        print(json.dumps(out, indent=2))
+        return 0
+    for label, b in (("today", out["today"]), ("month", out["month"])):
+        tokens = b["prompt_tokens"] + b["completion_tokens"]
+        unknown = f", {b['unknown_usage_calls']} without usage" if b["unknown_usage_calls"] else ""
+        print(
+            f"{label:<6}{b.get('date') or b.get('month')}: {b['calls']} calls, "
+            f"{tokens} tokens ({b['prompt_tokens']} in / {b['completion_tokens']} out)"
+            f"{unknown}, est. ${b['est_cost_usd']:.4f}"
+        )
+    cap = out["spend_cap_usd_monthly"]
+    if cap:
+        print(f"cap   ${cap} per month ({out['spend_cap_action']}); estimates only")
+    return 0
+
+
 def _cmd_enforce(args) -> int:
     cfg = load_config(args.config)
     enforcer = Enforcer(cfg["enforcement"])
@@ -138,6 +164,19 @@ def _alert(emit, error: str, **extra) -> None:
     emit({"type": "alert", "level": "error", "error": error, **extra})
 
 
+def _emit_cap_warning(judge, emit) -> None:
+    tracker = getattr(judge, "usage", None)
+    if tracker is None:
+        return
+    try:
+        event = tracker.take_cap_warning()
+    except Exception:  # noqa: BLE001 - usage bookkeeping must never break the loop
+        log.exception("usage: cap check failed")
+        return
+    if event:
+        emit(event)
+
+
 def handle_batch(batch, judge, enforcer, emit) -> None:
     """Judge a closed batch and enforce the verdict; never raises.
 
@@ -148,14 +187,17 @@ def handle_batch(batch, judge, enforcer, emit) -> None:
     if batch is None:
         return
     try:
-        verdict = judge.judge_batch(batch)
-    except (GatewayError, VerdictError) as exc:
-        _alert(emit, f"verdict failed, fail-open: {exc}")
-        return
-    except Exception as exc:  # noqa: BLE001 - fail-open boundary
-        log.exception("unexpected error while judging a batch")
-        _alert(emit, f"verdict failed unexpectedly, fail-open: {type(exc).__name__}: {exc}")
-        return
+        try:
+            verdict = judge.judge_batch(batch)
+        except (GatewayError, VerdictError) as exc:
+            _alert(emit, f"verdict failed, fail-open: {exc}")
+            return
+        except Exception as exc:  # noqa: BLE001 - fail-open boundary
+            log.exception("unexpected error while judging a batch")
+            _alert(emit, f"verdict failed unexpectedly, fail-open: {type(exc).__name__}: {exc}")
+            return
+    finally:
+        _emit_cap_warning(judge, emit)
     emit(
         {
             "type": "verdict",
@@ -192,11 +234,23 @@ def _cmd_tail(args) -> int:
         window_seconds=t.get("window_seconds", 60),
         batch_max_lines=t.get("batch_max_lines", 50),
     )
-    judge = Judge(cfg["gateway"], load_sanitizer(cfg))
+    tracker = UsageTracker.from_config(cfg["gateway"])
+    judge = Judge(cfg["gateway"], load_sanitizer(cfg), usage=tracker)
     enforcer = Enforcer(cfg["enforcement"])
+    summary_day = [None]
+
+    def usage_summary() -> None:
+        """Month-to-date summary on start and whenever the UTC day changes."""
+        day = tracker._keys()[0]
+        if summary_day[0] != day:
+            summary_day[0] = day
+            _emit_json(tracker.summary())
+
+    usage_summary()
 
     def emit_batch(batch) -> None:
         handle_batch(batch, judge, enforcer, _emit_json)
+        usage_summary()
 
     def emit(rec: dict) -> None:
         print(json.dumps(rec, separators=(",", ":"), ensure_ascii=False), flush=True)
@@ -266,6 +320,11 @@ def main(argv: list[str] | None = None) -> int:
         "--mock", action="store_true", help="built-in mock transport, no server needed"
     )
     p_judge.set_defaults(func=_cmd_judge)
+
+    p_usage = sub.add_parser("usage", help="print today / month-to-date calls, tokens, est. cost")
+    p_usage.add_argument("--config", type=Path, required=True)
+    p_usage.add_argument("--json", action="store_true")
+    p_usage.set_defaults(func=_cmd_usage)
 
     p_enforce = sub.add_parser("enforce", help="apply/reverse a block manually; audit-logged")
     p_enforce.add_argument("--config", type=Path, required=True)
