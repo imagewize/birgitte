@@ -294,6 +294,36 @@ def test_pipeline_attack_replay_enforcement_dry_run(tmp_path):
     assert read_audit(tmp_path), "every action audit-logged"
 
 
+@pytest.mark.parametrize(
+    "ip",
+    [
+        "127.0.0.1",
+        "10.1.2.3",
+        "172.20.0.5",
+        "192.168.1.1",
+        "169.254.1.1",
+        "::1",
+        "fd00::1",
+        "::ffff:10.0.0.1",
+    ],
+)
+def test_protected_ranges_never_blocked(tmp_path, ip):
+    runner = FakeRunner()
+    enf = make_enforcer(tmp_path, runner=runner, mode="live")
+    action = enf.block(ip)
+    assert action["skipped"] == "protected_range" and action["ok"] is True
+    assert runner.calls == []
+
+
+def test_protected_ranges_can_be_disabled(tmp_path):
+    enf = make_enforcer(tmp_path, protect_private_ranges=False)
+    assert "skipped" not in enf.block("10.1.2.3")
+
+
+def test_public_ip_still_blocked_after_protection(tmp_path):
+    assert "skipped" not in make_enforcer(tmp_path).block("8.8.8.8")
+
+
 def test_unblock_permission_error_is_not_ok(tmp_path):
     runner = FakeRunner(results=[FakeProc(0), FakeProc(1, stderr="Operation not permitted")])
     enf = make_enforcer(tmp_path, runner=runner, mode="live")
