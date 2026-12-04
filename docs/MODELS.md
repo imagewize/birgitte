@@ -27,7 +27,13 @@ IPs, no cookies, bodies or query strings) leave the box. The key lives in a
 mistral/<model>` and an empty `birgitte_proxy_upstream_base`; see the role
 README. Set `gateway.api_price_per_million_tokens` and `spend_cap_usd_monthly`
 to match the model you pick, since the cost report and the agent-side cap use
-them. This path is documented but not yet verified end to end against the live
+them.
+The proxy can be LiteLLM (default) or, with role `birgitte_proxy_type: nginx`,
+a loopback-only server block in the nginx already on the box: no extra
+service, key in a root-only 0600 file, OpenAI-compatible APIs only (the model
+id must be the provider's real one). Either way the proxy listens on loopback
+only; the agent sends no auth header, so it must never be reachable from
+outside. This path is documented but not yet verified end to end against the live
 Mistral API.
 
 ## RAM budget
