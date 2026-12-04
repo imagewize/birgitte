@@ -43,7 +43,8 @@ birgitte/
 ├── docs/
 │   ├── ROADMAP.md       ← phased plan from foundation to enforcement
 │   ├── MODELS.md        ← local vs API verdict-model modes
-│   └── WHY-BIRGITTE.md  ← what Birgitte adds over fail2ban on the web tier
+│   ├── WHY-BIRGITTE.md  ← what Birgitte adds over fail2ban on the web tier
+│   └── DEV.md           ← dev setup, dev-VM guide, first-provision findings
 ├── pyproject.toml       ← Python 3.11+ packaging
 ├── config.example.yaml  ← copy to /etc/birgitte/config.yaml
 ├── src/birgitte/        ← agent code (cli, config, logparse, tailer, ringbuffer)
