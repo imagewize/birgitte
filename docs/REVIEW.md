@@ -36,8 +36,10 @@ Status key: **fixed** = landed on branch `fix/review-batch-1` with tests;
   and `triage.onnx_model_path` are rejected by `load_config` with an explanation;
   `agent.log_level` configures stdlib logging on stderr. `tests/test_config_keys.py`
   fails if a documented key is not read by the code.
-- **Localhost-only not enforced.** `gateway.local_url` / `api_url` accept any
-  host; a typo sends sanitized data off-box. urllib also follows redirects.
+- ~~**Localhost-only not enforced.**~~ **fixed** — `validate_gateway_url` (config and
+  `VerdictClient`) requires an http(s) loopback host with no credentials; runtime
+  refuses redirects and ignores `http(s)_proxy` env vars (which would have routed
+  even 127.0.0.1 requests through an outside proxy).
 - **`tail` echoes every record (incl. `raw`) to stdout** → journald stores full
   IPs and query strings, duplicating the access log. Emit only verdict /
   enforcement / alert lines by default.
@@ -66,7 +68,7 @@ Status key: **fixed** = landed on branch `fix/review-batch-1` with tests;
 3. [x] **#8 Gateway exception handling.** Catch `http.client.HTTPException` and
    `ValueError` in `VerdictClient.complete`; test with a transport raising
    `IncompleteRead`. Also guard `emit_batch` so no single batch can kill the loop.
-4. [ ] Validate gateway URLs are loopback in `load_config`; disable redirects.
+4. [x] Validate gateway URLs are loopback in `load_config`; disable redirects.
 5. [ ] Stop echoing raw records from `tail` by default (flag to re-enable).
 6. [x] Wire up or remove dead config keys; add a config test that every
    documented key is consumed.
