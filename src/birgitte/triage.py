@@ -5,7 +5,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from birgitte.features import request_features
+from birgitte.features import MILD_PATH_NAMES, request_features
 
 DEFAULT_THRESHOLDS = {
     "path_entropy": 4.5,
@@ -61,7 +61,14 @@ class TriageEngine:
         window_seconds: float = 60,
         batch_max_lines: int = 50,
         now=None,
+        ignore_mild_paths=None,
     ):
+        unknown = sorted(set(ignore_mild_paths or []) - set(MILD_PATH_NAMES))
+        if unknown:
+            raise ValueError(f"unknown mild path name(s) {unknown}; valid: {list(MILD_PATH_NAMES)}")
+        # Mild signals another layer already handles (e.g. fail2ban's wp-login jail,
+        # nginx 444 on xmlrpc) contribute no score here.
+        self.ignore_mild_paths = frozenset(ignore_mild_paths or [])
         self.th = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
         self.window_seconds = window_seconds
         self.batch_max_lines = batch_max_lines
@@ -112,6 +119,13 @@ class TriageEngine:
         now = self._now() if now is None else now
         self._sweep(now)
         f = request_features(rec)
+        if self.ignore_mild_paths:
+            mild = f["mild_paths"]
+            if self.ignore_mild_paths.intersection(mild):
+                # /wp-login.php also matches the generic php-probe; an ignored named
+                # path must not leak its score back through that catch-all.
+                mild = [n for n in mild if n != "php-probe"]
+            f["mild_paths"] = [n for n in mild if n not in self.ignore_mild_paths]
         score = 0.0
         reasons: list[str] = []
 

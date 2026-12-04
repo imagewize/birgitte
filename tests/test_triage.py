@@ -58,6 +58,38 @@ def test_repeat_path_bruteforce():
     assert scores[2] >= e.th["suspicion_threshold"]  # 3rd identical request fires repeat_path
 
 
+def test_ignore_mild_paths_drops_wp_login_signal():
+    def run(**kw):
+        e = TriageEngine(now=lambda: T0, **kw)
+        out = []
+        for i in range(4):
+            out.append(
+                e.score(_rec(ip="198.51.100.66", method="POST", path="/wp-login.php"), now=T0 + i)
+            )
+        return out
+
+    default = run()
+    assert any("path:wp-login" in r for _, rs in default for r in rs)
+    assert default[2][0] >= 1.0  # wp-login + php-probe (0.5) + repeat_path (0.8)
+
+    ignored = run(ignore_mild_paths=["wp-login"])
+    assert not any("wp-login" in r for _, rs in ignored for r in rs)
+    assert all(sc < 1.0 for sc, _ in ignored)  # repeat_path alone (0.8) stays below threshold
+
+
+def test_ignored_mild_path_never_hides_critical_paths():
+    e = TriageEngine(now=lambda: T0, ignore_mild_paths=["wp-login", "xmlrpc"])
+    s, reasons = e.score(_rec(path="/.env"), now=T0)
+    assert s >= 1.0 and any(r.startswith("critical_path") for r in reasons)
+
+
+def test_ignore_mild_paths_rejects_unknown_names():
+    import pytest
+
+    with pytest.raises(ValueError, match="unknown mild path"):
+        TriageEngine(ignore_mild_paths=[".env"])
+
+
 def test_batching_window_and_max():
     e = TriageEngine(window_seconds=60, batch_max_lines=3, now=lambda: T0)
     attack = _rec(path="/.env", status=404)

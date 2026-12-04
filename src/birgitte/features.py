@@ -55,6 +55,7 @@ MILD_PATH_PATTERNS = [
     (r"\.php($|[/?])", "php-probe"),
     (r"union[\s+]+select|'?\s*or\s*'1'\s*=\s*'1|<script|%3cscript", "injection"),
 ]
+MILD_PATH_NAMES = tuple(name for _, name in MILD_PATH_PATTERNS)
 
 
 def shannon_entropy(s: str) -> float:
