@@ -26,11 +26,22 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
   `trellis provision --tags birgitte development` works;
   `trellis provision development --tags birgitte` fails with
   "too many arguments".
-- **RAM:** the local verdict model `ministral-3:3b` (~3 GB) OOM-kills the
-  llama-server on a 4 GiB VM with the OS + nginx + PHP resident. The dev VM
-  is set to 8 GiB (`~/.lima/imagewize.com/lima.yaml` `memory:` +
-  `trellis.cli.yml` `vm.memory`). Production rule of thumb: only enable
-  `gateway.mode: local` on boxes with 4 GB+ *free* (see AGENTS.md principle 1).
+- **RAM — two dev profiles.** The local verdict model `ministral-3:3b` (~3 GB)
+  OOM-kills the llama-server on a 4 GiB VM with the OS + nginx + PHP resident.
+  So the dev VM runs on the stock 4 GiB by default and Birgitte is opt-in
+  (`birgitte_enabled: false` in `group_vars/development/birgitte.yml`):
+  - **Light (4 GiB):** `birgitte_enabled: true` + `birgitte_local_model: false`.
+    Agent + triage run, no Ollama, no model pull. Verdict calls fail open and
+    alert — enough to test provisioning, the service and the log wiring.
+  - **Full (8 GiB):** set `vm.memory: "8GiB"` in `trellis.cli.yml` and
+    `memory:` in `~/.lima/imagewize.com/lima.yaml`, restart the VM
+    (`limactl stop imagewize.com`, then `trellis vm start`), and set
+    `birgitte_enabled: true` + `birgitte_local_model: true`. Real verdicts and
+    dry-run enforcement. Revert both memory settings afterwards.
+  - Production: the model loads on demand (Ollama `keep_alive` default 5 min,
+    ~2.5–3 GB while loaded, unloaded when idle), but on a busy public site it
+    stays resident most of the time. Only enable `gateway.mode: local` on boxes
+    with 4 GB+ *free* (AGENTS.md principle 1); otherwise use `api`.
 - Provision: from `~/code/imagewize.com/trellis` on branch `birgitte-wiring`:
   `trellis provision --tags birgitte development`
   (installs the galaxy.yml roles into `vendor/roles` itself).
