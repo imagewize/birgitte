@@ -1,7 +1,7 @@
 # AGENTS.md — Birgitte
 
-House rules for any AI agent working in this repo. The README is the vision;
-this file is how we build it. When in doubt, the README's design principles win.
+House rules for any AI agent working in this repo. `docs/ARCHITECTURE.md` is the vision;
+this file is how we build it. When in doubt, its design principles win.
 
 ## What this project is
 
@@ -117,6 +117,7 @@ birgitte/
 ├── AGENTS.md            ← this file
 ├── README.md
 ├── docs/
+│   ├── ARCHITECTURE.md  ← pipeline and design principles
 │   ├── ROADMAP.md       ← phased plan
 │   ├── MODELS.md        ← local vs API verdict-model modes
 │   ├── WHY-BIRGITTE.md  ← what Birgitte adds over fail2ban
@@ -162,7 +163,7 @@ birgitte/
 - **Commits:** small, one phase-step each, message in imperative mood.
 - **Releases:** the GitHub release title is always the tag itself (`v0.2.0`,
   not "v0.2.0: summary"); put the summary in the release notes.
-- **Never edit `README.md`'s design principles or this file's
+- **Never edit `docs/ARCHITECTURE.md`'s design principles or this file's
   "Non-negotiable" section** without an explicit human decision recorded in
   the commit message.
 
