@@ -35,6 +35,13 @@ def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _is_missing_element(proc) -> bool:
+    """nft's error for deleting an element that is not in the set (already
+    expired/never blocked); anything else (EPERM, bad table) is a real failure."""
+    err = (proc.stderr or "").lower()
+    return "no such file or directory" in err or "does not exist" in err
+
+
 def _run_nft(args: list[str], stdin: str | None = None, timeout: float = 10.0):
     """Run the nft CLI. Returns the CompletedProcess; raises on timeout/OSError."""
     return subprocess.run(
@@ -137,7 +144,7 @@ class Enforcer:
         cmd = self._command(action, ip)
         try:
             proc = self._runner(cmd[1:])
-            if proc.returncode != 0 and not (action == "unblock"):
+            if proc.returncode != 0 and not (action == "unblock" and _is_missing_element(proc)):
                 err = proc.stderr.strip() or "nft error"
                 return self._audit({**base, "ok": False, "error": err, "command": cmd})
             return self._audit({**base, "ok": True, "command": cmd})

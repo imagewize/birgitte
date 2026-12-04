@@ -292,3 +292,10 @@ def test_pipeline_attack_replay_enforcement_dry_run(tmp_path):
     assert all(a["ip"] != "203.0.113.10" for a in blocked)  # allowlist CIDR respected
     assert all(a["dry_run"] for a in actions)
     assert read_audit(tmp_path), "every action audit-logged"
+
+
+def test_unblock_permission_error_is_not_ok(tmp_path):
+    runner = FakeRunner(results=[FakeProc(0), FakeProc(1, stderr="Operation not permitted")])
+    enf = make_enforcer(tmp_path, runner=runner, mode="live")
+    action = enf.unblock(ATTACK_IP)
+    assert action["ok"] is False and "not permitted" in action["error"]
