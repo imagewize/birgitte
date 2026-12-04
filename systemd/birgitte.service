@@ -1,6 +1,6 @@
 [Unit]
 Description=birgitte — AI sentry watching nginx access logs
-Documentation=https://github.com/jasperfrumau/birgitte
+Documentation=https://github.com/imagewize/birgitte
 After=network-online.target
 Wants=network-online.target
 
