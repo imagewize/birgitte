@@ -99,3 +99,20 @@ def test_tailer_start_at_end_false_reads_history(tmp_path):
     log.write_text(LINE_A * 3, encoding="utf-8")
     t = LogTailer([log], RingBuffer(maxlen=10), start_at_end=False)
     assert t.poll_once() == 3
+
+
+def test_tailer_detects_in_place_truncation(tmp_path):
+    log = tmp_path / "a.log"
+    log.write_text(LINE_A * 3, encoding="utf-8")
+    records = []
+    t = LogTailer(
+        [log],
+        RingBuffer(maxlen=10),
+        on_record=records.append,
+        rotation_check_interval_s=0,
+        start_at_end=False,
+    )
+    assert t.poll_once() == 3
+    log.write_text(LINE_B, encoding="utf-8")  # copytruncate: same inode, shorter
+    assert t.poll_once() == 1
+    assert records[-1]["path"] == "/b"

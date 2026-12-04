@@ -99,7 +99,8 @@ class LogTailer:
             except FileNotFoundError:
                 continue
             fh, ino = entry
-            if st.st_ino != ino or st.st_size < os.fstat(fh.fileno()).st_size:
+            # truncated in place (copytruncate): file is now shorter than our offset
+            if st.st_ino != ino or st.st_size < fh.tell():
                 self._reopen(path)
 
     def _drain(self, path: Path) -> int:
@@ -113,7 +114,8 @@ class LogTailer:
                 return 0
             entry = self._files[path]
         n = 0
-        for line in entry[0]:
+        fh = entry[0]
+        while line := fh.readline():  # readline (not iteration) keeps tell() usable
             rec = parse_line(line, source=str(path))
             if rec is None:
                 self.parse_errors += 1
