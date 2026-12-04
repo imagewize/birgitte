@@ -55,7 +55,9 @@ Local checks:
 Dev VM (machine-specific — this box only; other setups use their own Trellis
 dev VM): the Lima VM of the imagewize.com site project. From
 `~/code/imagewize.com`: `trellis vm shell imagewize.com` for a VM shell.
-Provision from `~/code/imagewize.com/trellis` on branch `birgitte-wiring`:
+The VM runs on the stock 4 GiB; Birgitte is opt-in there (light profile
+without the model, or 8 GiB for the full local-model profile — see
+`docs/DEV.md`). Provision from `~/code/imagewize.com/trellis` on `main`:
 
 ```
 trellis provision --tags birgitte development   # options BEFORE the env arg

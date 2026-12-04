@@ -42,7 +42,7 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
     ~2.5–3 GB while loaded, unloaded when idle), but on a busy public site it
     stays resident most of the time. Only enable `gateway.mode: local` on boxes
     with 4 GB+ *free* (AGENTS.md principle 1); otherwise use `api`.
-- Provision: from `~/code/imagewize.com/trellis` on branch `birgitte-wiring`:
+- Provision: from `~/code/imagewize.com/trellis` on `main` (wiring merged in imagewize.com#410):
   `trellis provision --tags birgitte development`
   (installs the galaxy.yml roles into `vendor/roles` itself).
 - Verify: `systemctl status birgitte`; `journalctl -u birgitte --no-pager`;

@@ -21,6 +21,12 @@ Three backends fit behind that one interface — pick with `gateway.mode`:
   is the ceiling — only on boxes with 4 GB+ to spare. Ministrial 8B Q4
   (~4.9 GB) needs 8 GB+. Mistral Small has no open weights, so for `api`
   mode any DeepSeek-class model behind the capped router works.
+- Residency: Ollama loads the model on demand and unloads it after its
+  `keep_alive` (default 5 min), so it only costs RAM around verdict calls. On
+  a busy public site expect it resident most of the time and budget for it.
+  A 3B model OOM-kills on a 4 GiB box with the OS, nginx and PHP running
+  (seen on the dev VM); use `api` there. Role var `birgitte_local_model:
+  false` skips Ollama and the model pull for low-RAM dev (see `docs/DEV.md`).
 - The optional ONNX triage scorer (`triage.onnx_model_path`) is separate from
   the verdict model: it scores every request cheaply, and only suspicious
   batches reach the verdict model at all.
