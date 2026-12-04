@@ -42,6 +42,47 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest -q && .venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
 ```
 
+## Running & operating
+
+Local checks:
+
+```
+.venv/bin/pytest -q
+.venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
+.venv/bin/birgitte check --config config.example.yaml
+```
+
+Dev VM (machine-specific — this box only; other setups use their own Trellis
+dev VM): the Lima VM of the imagewize.com site project. From
+`~/code/imagewize.com`: `trellis vm shell imagewize.com` for a VM shell.
+Provision from `~/code/imagewize.com/trellis` on branch `birgitte-wiring`:
+
+```
+trellis provision --tags birgitte development   # options BEFORE the env arg
+```
+
+Gotchas learned the hard way: this trellis CLI rejects `provision development
+--tags …` ("too many arguments") — options must come first. It installs the
+`galaxy.yml` roles into `vendor/roles` itself (git src until the Galaxy
+import lands, then switch `src:` to `imagewize.birgitte`). With Lima the
+inventory is auto-generated at `.trellis/lima/inventory` — do NOT hand-edit
+`hosts/development` for the Lima VM.
+
+Verify on the VM:
+
+```
+systemctl status birgitte
+journalctl -u birgitte --no-pager | tail -20
+# seed an attack line, then watch the journal for {"type":"verdict"} +
+# {"type":"enforcement"} (dry-run) and the audit log for the action:
+echo '198.51.100.23 - - [04/Dec/2026:10:15:32 +0000] "GET /admin/config.php HTTP/1.0" 404 153 "-" "sqlmap/1.7.5"' >> /srv/www/<site>/logs/access.log
+cat /var/lib/birgitte/audit.log
+sudo -u birgitte birgitte enforce --config /etc/birgitte/config.yaml --action list
+```
+
+On a real server: config at `/etc/birgitte/config.yaml`, `systemctl restart
+birgitte` after changes, audit log at `/var/lib/birgitte/audit.log`.
+
 ## Non-negotiable design principles
 
 1. **RAM budget first.** Agent process targets < 300 MB. Local models (the
@@ -81,7 +122,7 @@ birgitte/
 ├── src/birgitte/        ← cli, config, logparse, ringbuffer, tailer, features, triage, sanitizer, verdict
 ├── systemd/             ← birgitte.service + install.sh (unprivileged user, read-only logs, key 0600)
 ├── tests/               ← fixtures (sample log, labelled triage set, verdict sample) + unit tests
-└── LICENSE              ← MIT
+└── LICENSE.md           ← MIT
 ```
 
 ## Working rules
@@ -106,12 +147,9 @@ birgitte/
   consumed through the Trellis `galaxy.yml` — never vendored into the Trellis
   repo). `systemd/install.sh` remains the non-Ansible fallback.
 - **Dev/test environment:** on this machine the test target is the Lima VM of
-  the imagewize.com site project — `cd ~/code/imagewize.com && trellis vm shell
-  imagewize.com` drops you into it, and `trellis` CLI commands (e.g.
-  `trellis provision development --tags birgitte`) run from
-  `~/code/imagewize.com/trellis` (branch `birgitte-wiring` while testing).
-  Other setups have their own dev VMs — use your own Trellis dev environment,
-  this path is machine-specific.
+  the imagewize.com site project (see "Running & operating" above for the
+  exact commands). Other setups have their own dev VMs — those paths are
+  machine-specific.
 - **No secrets in code, logs, or memory dumps.** Sanitizer runs before any
   outbound call; verify with tests.
 - **Style:** standard Python (ruff for lint/format), type hints throughout,
@@ -139,9 +177,9 @@ birgitte/
 ## Open decisions (resolve in order, record the choice in the roadmap)
 
 1. Heuristics-only triage, or bundle a small ONNX model for offline mode?
-3. Multi-site: one agent per vhost, or one agent tailing many logs with
+2. Multi-site: one agent per vhost, or one agent tailing many logs with
    per-site baselines?
-4. Publish to PyPI as `birgitte` or keep GitHub-only?
+3. Publish to PyPI as `birgitte` or keep GitHub-only?
 
 ## Verification checklist before claiming done
 
