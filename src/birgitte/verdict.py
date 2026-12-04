@@ -11,6 +11,7 @@ import re
 import urllib.error
 import urllib.request
 
+from birgitte.config import validate_gateway_url
 from birgitte.sanitizer import Sanitizer, sanitize_batch
 
 VERDICTS = {"allow", "challenge", "block"}
@@ -91,12 +92,24 @@ def parse_verdict(text: str) -> dict:
     }
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A gateway must answer directly; following a redirect could leave the box."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+# ProxyHandler({}) ignores http_proxy/https_proxy env vars, which would otherwise
+# route even a 127.0.0.1 request through an outside proxy.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+
 def _http_post_json(url: str, payload: dict, timeout: float, transport=None) -> dict:
     if transport is not None:
         return transport(url, payload, timeout)
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _OPENER.open(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -104,6 +117,7 @@ class VerdictClient:
     """Minimal OpenAI-compatible chat client pointed at a localhost gateway."""
 
     def __init__(self, base_url: str, model: str, timeout_s: float = 10, transport=None):
+        validate_gateway_url(base_url, "gateway url")  # defence in depth, beyond load_config
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.model = model
         self.timeout_s = timeout_s

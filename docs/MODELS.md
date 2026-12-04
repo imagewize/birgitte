@@ -2,7 +2,10 @@
 
 The agent never calls an external API directly. It always posts to a localhost
 URL speaking the OpenAI chat-completions shape — `gateway.local_url` (Ollama /
-llama.cpp) or `gateway.api_url` (the key-holding proxy).
+llama.cpp) or `gateway.api_url` (the key-holding proxy). This is enforced, not
+just documented: both URLs must be http(s) with a loopback host and no embedded
+credentials (`birgitte check` and `VerdictClient` reject anything else), and
+at runtime redirects are refused and proxy environment variables ignored.
 Three backends fit behind that one interface — pick with `gateway.mode`:
 
 | mode | backend | key | cost | privacy | extra RAM |

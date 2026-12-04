@@ -28,6 +28,10 @@ triage:
 gateway:
   # The agent always posts to a localhost URL speaking the OpenAI chat shape —
   # swap the backend, not the code. See docs/MODELS.md.
+  # Both URLs must point at this machine (localhost, 127.0.0.0/8 or ::1) with no
+  # embedded credentials; `birgitte check` rejects anything else. Redirects and
+  # http(s)_proxy env vars are ignored at runtime. For a remote model, run a
+  # local proxy and point the agent at that.
   #   local  (default) — local inference server on this box (Ollama or
   #            llama.cpp) serving an Apache-2.0 Mistral model. No API key, no
   #            spend, nothing leaves the machine.
