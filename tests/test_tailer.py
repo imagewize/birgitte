@@ -45,7 +45,9 @@ def test_tailer_follow_and_rotation(tmp_path):
     log.write_text(LINE_A, encoding="utf-8")
     records = []
     rb = RingBuffer(maxlen=100)
-    t = LogTailer([log], rb, on_record=records.append, rotation_check_interval_s=0)
+    t = LogTailer(
+        [log], rb, on_record=records.append, rotation_check_interval_s=0, start_at_end=False
+    )
 
     assert t.poll_once() == 1
     assert records[0]["path"] == "/a"
@@ -78,3 +80,22 @@ def test_tailer_missing_file_then_appears(tmp_path):
     assert t.poll_once() == 0  # does not exist yet, no crash
     log.write_text(LINE_A, encoding="utf-8")
     assert t.poll_once() == 1
+
+
+def test_tailer_starts_at_end_so_restart_does_not_replay_history(tmp_path):
+    log = tmp_path / "a.log"
+    log.write_text(LINE_A * 3, encoding="utf-8")
+    records = []
+    t = LogTailer([log], RingBuffer(maxlen=10), on_record=records.append)
+    assert t.poll_once() == 0  # existing history skipped
+    with open(log, "a", encoding="utf-8") as fh:
+        fh.write(LINE_B)
+    assert t.poll_once() == 1
+    assert records[0]["path"] == "/b"
+
+
+def test_tailer_start_at_end_false_reads_history(tmp_path):
+    log = tmp_path / "a.log"
+    log.write_text(LINE_A * 3, encoding="utf-8")
+    t = LogTailer([log], RingBuffer(maxlen=10), start_at_end=False)
+    assert t.poll_once() == 3
