@@ -1,5 +1,10 @@
 # Birgitte
 
+[![Release](https://img.shields.io/github/v/release/imagewize/birgitte)](https://github.com/imagewize/birgitte/releases/latest)
+[![Role](https://img.shields.io/github/v/release/imagewize/birgitte-ansible-role?label=ansible%20role)](https://github.com/imagewize/birgitte-ansible-role/releases/latest)
+![Python](https://img.shields.io/badge/python-%E2%89%A53.11-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
+
 > "I am sworn to guard. Let the shadow come — the arrow is already nocked."
 
 **Birgitte** is an AI sentry that stands guard alongside Nginx — on the server itself or on a reverse proxy — watching the flow of HTTP traffic, learning what "normal" looks like for your site, and acting when something walks off-pattern.
@@ -57,9 +62,8 @@ Checking a deployed agent and proving the pipeline end to end:
 
 Phases 0–4 complete — the pipeline runs end to end and enforcement is live in
 **dry-run** (nftables, dedicated `inet birgitte` table; flip to `live` after
-the on-server attack replay). 136 tests pass. The Ansible role is published as
-`imagewize/birgitte-ansible-role` v1.0.0 (Galaxy import pending). Next: Phase 5
-(alerting), then live enforcement. See [docs/ROADMAP.md](docs/ROADMAP.md).
+the on-server attack replay). The Ansible role is `imagewize/birgitte-ansible-role`
+(Galaxy import pending). Next: Phase 5 (alerting), then live enforcement. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 
