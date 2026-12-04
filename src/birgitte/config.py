@@ -1,6 +1,8 @@
 """Load and validate birgitte's YAML config."""
 
+import ipaddress
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -12,6 +14,39 @@ ENFORCEMENT_TARGETS = ("nftables",)
 
 class ConfigError(Exception):
     pass
+
+
+def validate_gateway_url(url, name: str = "gateway url") -> None:
+    """Require an http(s) URL whose host is literally loopback (localhost, 127.0.0.0/8, ::1).
+
+    The agent only ever talks to a gateway on this box; a typo or a pasted
+    remote URL must not send sanitized (or any) data off-box. Credentials in
+    the URL are refused too: the agent never holds a key.
+    """
+    if not isinstance(url, str) or not url.strip():
+        raise ConfigError(f"{name} must be a non-empty URL string")
+    try:
+        parts = urlsplit(url.strip())
+        parts.port  # noqa: B018 - raises ValueError on a bad port
+    except ValueError as exc:
+        raise ConfigError(f"{name}: invalid URL {url!r}: {exc}") from exc
+    if parts.scheme not in ("http", "https"):
+        raise ConfigError(f"{name} must be an http(s) URL, got {url!r}")
+    if parts.username or parts.password:
+        raise ConfigError(f"{name} must not embed credentials: the agent never holds a key")
+    host = (parts.hostname or "").lower()
+    if host != "localhost":
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            addr = None
+        if addr is not None and addr.version == 6 and addr.ipv4_mapped is not None:
+            addr = addr.ipv4_mapped
+        if addr is None or not addr.is_loopback:
+            raise ConfigError(
+                f"{name} must point at this machine (localhost, 127.0.0.0/8 or ::1), got host "
+                f"{parts.hostname!r}; run a local proxy and point the agent at it"
+            )
 
 
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
@@ -76,6 +111,10 @@ def load_config(path) -> dict:
         raise ConfigError("gateway.mode=api requires gateway.api_url (LiteLLM-style proxy)")
     if mode == "hybrid" and not (gw.get("local_url") and gw.get("api_url")):
         raise ConfigError("gateway.mode=hybrid requires both gateway.local_url and gateway.api_url")
+
+    for key in ("local_url", "api_url"):
+        if gw.get(key) not in (None, ""):
+            validate_gateway_url(gw[key], f"gateway.{key}")
 
     w = cfg["watcher"]
     if not isinstance(w.get("log_paths"), list) or not w["log_paths"]:
