@@ -22,7 +22,7 @@ nginx access.log ──▶ tailer (ring buffer) ──▶ local triage (cheap cl
 
 1. **Watch** — follow `access.log` (or stream from a proxy) into a bounded ring buffer. Low RAM, never grows unbounded.
 2. **Triage locally** — per-request and per-window features (path entropy, User-Agent signatures, request rate per IP, status-code mix) scored by a small local classifier or heuristics. ~100–500 MB RAM; no LLM in the hot path.
-3. **Escalate** — only suspicious batches go to a verdict LLM through a localhost gateway: a local Apache-2.0 Mistral model on the same box by default (`ministral-3:3b` via Ollama/llama.cpp), or a capped API behind a local proxy that holds the key so the agent process never sees it (`hybrid` = local first, API for hard cases). Logs are sanitized in every mode before anything is sent: IPs hashed, cookies/queries/bodies stripped.
+3. **Escalate** — only suspicious batches go to a verdict LLM through a localhost gateway: a local Apache-2.0 Mistral model on the same box by default (`ministral-3:3b` via Ollama/llama.cpp), or an external API (a router, or the Mistral API directly, which keeps a small server light) behind a local proxy that holds the key so the agent process never sees it (`hybrid` = local first, API for hard cases). Logs are sanitized in every mode before anything is sent: IPs hashed, cookies/queries/bodies stripped.
 4. **Act** — the LLM returns a structured verdict (allow / challenge / block + reason). Enforcement itself is always deterministic: nftables/ipset, a CrowdSec bouncer, or an njs 403. The LLM reasons; it never sits in the request path.
 5. **Report** — alerts and verdict summaries out via webhook (Telegram, Slack, email).
 

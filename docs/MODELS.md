@@ -14,13 +14,30 @@ Three backends fit behind that one interface — pick with `gateway.mode`:
 | `api` | localhost LiteLLM-style proxy holding a capped gateway key | yes, proxy-only | capped | sanitized batches only | agent < 300 MB |
 | `hybrid` | local first; API only for uncertain batches | yes, proxy-only | near zero | as local | ~2.5 GB + agent |
 
+## Lightweight servers: Mistral API
+
+On a box without 4 GB free, run `gateway.mode: api` and point the localhost
+LiteLLM proxy at the Mistral API instead of running a model. The agent stays
+under 300 MB, nothing is loaded into RAM, and only sanitized batches (hashed
+IPs, no cookies, bodies or query strings) leave the box. The key lives in a
+0600 file read only by the proxy user; the agent still only talks to
+`gateway.api_url` on loopback. With the Trellis role (>= v1.2.0) it is
+`birgitte_gateway_mode: api`, `birgitte_local_model: false`,
+`birgitte_install_proxy: true`, `birgitte_proxy_upstream_model:
+mistral/<model>` and an empty `birgitte_proxy_upstream_base`; see the role
+README. Set `gateway.api_price_per_million_tokens` and `spend_cap_usd_monthly`
+to match the model you pick, since the cost report and the agent-side cap use
+them. This path is documented but not yet verified end to end against the live
+Mistral API.
+
 ## RAM budget
 
 - Agent process: < 300 MB.
 - Local verdict model: **Ministral 3B at Q4_K_M (~2.1 GB weights + KV cache)**
   is the ceiling — only on boxes with 4 GB+ to spare. Ministrial 8B Q4
   (~4.9 GB) needs 8 GB+. Mistral Small has no open weights, so for `api`
-  mode any DeepSeek-class model behind the capped router works.
+  mode any DeepSeek-class model, or a Mistral model straight from the Mistral
+  API, works behind the localhost proxy.
 - Residency: Ollama loads the model on demand and unloads it after its
   `keep_alive` (default 5 min), so it only costs RAM around verdict calls. On
   a busy public site expect it resident most of the time and budget for it.
