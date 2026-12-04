@@ -22,7 +22,9 @@ right tool for **SSH and wp-login brute force**: known-bad patterns, counted,
 banned. Birgitte does not replace it; on a Trellis box both run side by side
 (fail2ban's `f2b-*` chains and ferm live in `ip filter` via iptables-nft;
 Birgitte's blocks live in their own `inet birgitte` table, so the two never
-clobber each other).
+clobber each other). If you rely on fail2ban for wp-login and xmlrpc, set
+`triage.ignore_mild_paths` so Birgitte does not spend verdict calls on the same
+traffic (see OPERATIONS.md, section 5).
 
 ## What Birgitte adds on the web tier
 
