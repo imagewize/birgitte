@@ -116,7 +116,9 @@ birgitte/
 ├── README.md
 ├── docs/
 │   ├── ROADMAP.md       ← phased plan
-│   └── MODELS.md        ← local vs API verdict-model modes
+│   ├── MODELS.md        ← local vs API verdict-model modes
+│   ├── WHY-BIRGITTE.md  ← what Birgitte adds over fail2ban
+│   └── DEV.md           ← dev setup, dev-VM guide, first-provision findings
 ├── pyproject.toml
 ├── config.example.yaml
 ├── src/birgitte/        ← cli, config, logparse, ringbuffer, tailer, features, triage, sanitizer, verdict
