@@ -1,8 +1,8 @@
-# birgitte
+# Birgitte
 
 > "I am sworn to guard. Let the shadow come — the arrow is already nocked."
 
-**birgitte** is an AI sentry that stands guard alongside Nginx — on the server itself or on a reverse proxy — watching the flow of HTTP traffic, learning what "normal" looks like for your site, and acting when something walks off-pattern.
+**Birgitte** is an AI sentry that stands guard alongside Nginx — on the server itself or on a reverse proxy — watching the flow of HTTP traffic, learning what "normal" looks like for your site, and acting when something walks off-pattern.
 
 Named after **Birgitte Silverbow** of Robert Jordan's *Wheel of Time*: a Warder, the greatest archer in the world, sworn to protect her charge. The concept nods to **Ghostwheel** from Roger Zelazny's *Amber*: a watcher that knows the Pattern of its place and notices when something does not belong.
 
@@ -48,13 +48,28 @@ birgitte/
 ├── src/birgitte/        ← agent code (cli, config, logparse, tailer, ringbuffer)
 ├── systemd/             ← unit + install script
 ├── tests/               ← smoke tests now; sample logs + fixtures in Phase 6
-└── LICENSE              ← MIT
+└── LICENSE.md           ← MIT
 ```
+
+## Deployment
+
+Out of the box, Birgitte targets **Roots Trellis** servers (Ubuntu 24.04,
+per-site nginx logs under `{{ www_root }}/<site>/logs/`, ferm firewall,
+`ip_whitelist`) via the standalone Ansible Galaxy role **`imagewize.birgitte`**
+(repo `imagewize/birgitte-ansible-role`): one pinned `galaxy.yml` entry, one
+guarded role line in `server.yml`, `birgitte_enabled: true` — the role derives
+log paths and the allowlist from Trellis vars automatically. On non-Trellis
+hosts use `systemd/install.sh` instead; the agent itself is generic, but log
+paths, allowlist, and firewall coexistence then need manual configuration.
 
 ## Status
 
-Phase 3 complete — suspicious batches are sanitized (hashed IPs, no queries/cookies/raw) and judged by the verdict model behind a localhost gateway: local `ministral-3:3b` by default, capped API or local-first hybrid as alternatives; schema-valid verdicts, fail-open on errors, ~$1.60/100k requests in API mode. Next: Phase 4, deterministic enforcement (dry-run first). Ansible/Trellis deployment is Phase 7 on the roadmap. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Phases 0–4 complete — the pipeline runs end to end and enforcement is live in
+**dry-run** (nftables, dedicated `inet birgitte` table; flip to `live` after
+the on-server attack replay). 60 tests pass. The Ansible role is published as
+`imagewize/birgitte-ansible-role` v1.0.0 (Galaxy import pending). Next: Phase 5
+(alerting), then live enforcement. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 
-MIT (to be confirmed at first release).
+MIT

@@ -1,4 +1,4 @@
-# birgitte — roadmap
+# Birgitte — roadmap
 
 Phased plan from empty repo to a guard that watches, judges, and acts.
 Each phase ends with something runnable and verifiable.

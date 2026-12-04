@@ -1,4 +1,4 @@
-# birgitte — verdict model modes: local, api, hybrid
+# Birgitte — verdict model modes: local, api, hybrid
 
 The agent never calls an external API directly. It always posts to a localhost
 URL speaking the OpenAI chat-completions shape — `gateway.local_url` (Ollama /

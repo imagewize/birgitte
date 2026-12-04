@@ -1,4 +1,4 @@
-# AGENTS.md — birgitte
+# AGENTS.md — Birgitte
 
 House rules for any AI agent working in this repo. The README is the vision;
 this file is how we build it. When in doubt, the README's design principles win.
