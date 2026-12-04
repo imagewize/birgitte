@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.1 — 2026-12-04
+
+### Fixed
+
+- **Parser: Trellis nginx `main` log format.** `log_format main` on Trellis
+  servers appends `"$http_x_forwarded_for"` after the user-agent, so the
+  combined-format regex matched nothing (replay on a Trellis box: 31532
+  lines, 0 parsed). The trailing quoted field is now accepted and exposed as
+  `record["xff"]` (JSON logs: `x_forwarded_for` / `xff`). Plain combined
+  lines still parse unchanged.
+
 ## 0.2.0 — 2026-12-04
 
 Hardening release from the first repo review (`docs/REVIEW.md`). Enforcement is
