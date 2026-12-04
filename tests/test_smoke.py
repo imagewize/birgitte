@@ -59,3 +59,14 @@ def test_cli_check_rejects_bad_attribution_settings(tmp_path, capsys, line):
     )
     assert main(["check", "--config", str(cfg)]) == 2
     assert "enforcement." in capsys.readouterr().err
+
+
+def test_version_matches_pyproject():
+    """__version__ comes from package metadata, so it cannot drift from pyproject.toml."""
+    import tomllib
+    from pathlib import Path
+
+    import birgitte
+
+    pyproject = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())
+    assert birgitte.__version__ == pyproject["project"]["version"]

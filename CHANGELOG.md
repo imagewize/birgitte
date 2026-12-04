@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1 — 2026-12-05
+
+### Fixed
+
+- `birgitte --version` (and the `check` and start lines) reported `0.3.0` on
+  0.4.0 and 0.5.0 because `__version__` was a hardcoded string that was not
+  bumped. It is now read from the installed package metadata, so
+  `pyproject.toml` is the only place the version lives; a test asserts they
+  match. No behaviour change otherwise.
+
 ## 0.5.0 — 2026-12-05
 
 ### Added
