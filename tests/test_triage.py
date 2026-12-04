@@ -98,3 +98,12 @@ def test_cli_score(capsys):
     assert main(["score", "--fixture", str(FIXTURE)]) == 0
     out = capsys.readouterr().out
     assert "precision=1.000 recall=1.000 f1=1.000" in out
+
+
+def test_expired_ip_and_path_state_is_swept():
+    e = TriageEngine(window_seconds=60, now=lambda: T0)
+    for i in range(500):
+        e.score(_rec(ip=f"198.51.{i // 250}.{i % 250}", path=f"/x{i}"), now=T0 + i * 0.01)
+    assert len(e._ip_windows) == 500 and len(e._ip_path) == 500
+    e.score(_rec(ip="198.51.100.1", path="/later"), now=T0 + 600)
+    assert len(e._ip_windows) == 1 and len(e._ip_path) == 1

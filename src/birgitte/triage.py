@@ -68,6 +68,7 @@ class TriageEngine:
         self._now = now or time.time
         self._ip_windows: dict[str, deque] = defaultdict(deque)  # ip -> [(ts, status)]
         self._ip_path: dict[tuple, deque] = defaultdict(deque)  # (ip, method, path) -> [ts]
+        self._last_sweep = 0.0
         self._batch: list = []
         self._batch_opened: float | None = None
         # time-of-day baseline state
@@ -96,8 +97,20 @@ class TriageEngine:
             dq.popleft()
         return dq
 
+    def _sweep(self, now: float) -> None:
+        """Drop per-IP/path keys whose window has fully expired, so state stays
+        bounded by live traffic instead of every IP and path ever seen."""
+        if now - self._last_sweep < self.window_seconds:
+            return
+        self._last_sweep = now
+        cutoff = now - self.window_seconds
+        for d, last in ((self._ip_windows, lambda e: e[-1][0]), (self._ip_path, lambda e: e[-1])):
+            for k in [k for k, dq in d.items() if not dq or last(dq) < cutoff]:
+                del d[k]
+
     def score(self, rec: dict, now: float | None = None) -> tuple[float, list[str]]:
         now = self._now() if now is None else now
+        self._sweep(now)
         f = request_features(rec)
         score = 0.0
         reasons: list[str] = []

@@ -31,8 +31,48 @@ add rule inet {table} input ip6 saddr @blocked6 drop
 """
 
 
+# Never auto-blocked: blocking these locks out the host itself, its LAN, or the
+# reverse proxy / CDN that fronts it (whose address shows up as remote_addr).
+PROTECTED_NETWORKS = [
+    ipaddress.ip_network(c)
+    for c in (
+        "127.0.0.0/8",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "169.254.0.0/16",
+        "100.64.0.0/10",
+        "0.0.0.0/8",
+        "224.0.0.0/4",
+        "::1/128",
+        "fc00::/7",
+        "fe80::/10",
+        "ff00::/8",
+        "::/128",
+    )
+]
+
+
+def is_protected(ip: str) -> bool:
+    """True for loopback/private/link-local/multicast addresses (incl. v4-mapped v6)."""
+    try:
+        addr = ipaddress.ip_address(ip.split("%", 1)[0])
+    except ValueError:
+        return False
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return any(addr in net for net in PROTECTED_NETWORKS)
+
+
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _is_missing_element(proc) -> bool:
+    """nft's error for deleting an element that is not in the set (already
+    expired/never blocked); anything else (EPERM, bad table) is a real failure."""
+    err = (proc.stderr or "").lower()
+    return "no such file or directory" in err or "does not exist" in err
 
 
 def _run_nft(args: list[str], stdin: str | None = None, timeout: float = 10.0):
@@ -59,6 +99,7 @@ class Enforcer:
         self.ttl = int(enforcement_cfg.get("block_ttl_seconds", 3600))
         self.table = enforcement_cfg.get("nft_table", DEFAULT_TABLE)
         self.priority = int(enforcement_cfg.get("nft_input_priority", DEFAULT_INPUT_PRIORITY))
+        self.protect_private = bool(enforcement_cfg.get("protect_private_ranges", True))
         self.allowlist = [
             ipaddress.ip_network(c, strict=False)
             for c in enforcement_cfg.get("allowlist_ips", [])
@@ -128,6 +169,8 @@ class Enforcer:
             return self._audit({**base, "ok": False, "error": f"invalid ip {ip!r}"})
         if action == "block" and self.is_allowlisted(ip):
             return self._audit({**base, "ok": True, "skipped": "allowlisted"})
+        if action == "block" and self.protect_private and is_protected(ip):
+            return self._audit({**base, "ok": True, "skipped": "protected_range"})
         if self.mode == "dry-run":
             cmd = self._command(action, ip)
             return self._audit({**base, "ok": True, "dry_run": True, "would_run": cmd})
@@ -137,7 +180,7 @@ class Enforcer:
         cmd = self._command(action, ip)
         try:
             proc = self._runner(cmd[1:])
-            if proc.returncode != 0 and not (action == "unblock"):
+            if proc.returncode != 0 and not (action == "unblock" and _is_missing_element(proc)):
                 err = proc.stderr.strip() or "nft error"
                 return self._audit({**base, "ok": False, "error": err, "command": cmd})
             return self._audit({**base, "ok": True, "command": cmd})

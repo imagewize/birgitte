@@ -56,6 +56,7 @@ class LogTailer:
         on_tick=None,
         poll_interval: float = 0.5,
         rotation_check_interval_s: float = 5.0,
+        start_at_end: bool = True,
     ):
         self.paths = [Path(p) for p in paths]
         self.ring = ring
@@ -63,13 +64,20 @@ class LogTailer:
         self.on_tick = on_tick
         self.poll_interval = poll_interval
         self.rotation_check_interval_s = rotation_check_interval_s
+        # Follow like `tail -f`: files present at startup are read from EOF so a
+        # restart never re-scores history. Files that appear later, and rotated
+        # files, are read from the beginning.
+        self.start_at_end = start_at_end
+        self._initial_pass = True
         self._files: dict[Path, tuple] = {}  # path -> (fh, inode)
         self._last_rotation_check = 0.0
         self.emitted = 0
         self.parse_errors = 0
 
-    def _open(self, path: Path):
+    def _open(self, path: Path, from_end: bool = False):
         fh = open(path, "r", encoding="utf-8", errors="replace")
+        if from_end:
+            fh.seek(0, os.SEEK_END)
         return fh, os.fstat(fh.fileno()).st_ino
 
     def _reopen(self, path: Path) -> None:
@@ -91,19 +99,23 @@ class LogTailer:
             except FileNotFoundError:
                 continue
             fh, ino = entry
-            if st.st_ino != ino or st.st_size < os.fstat(fh.fileno()).st_size:
+            # truncated in place (copytruncate): file is now shorter than our offset
+            if st.st_ino != ino or st.st_size < fh.tell():
                 self._reopen(path)
 
     def _drain(self, path: Path) -> int:
         entry = self._files.get(path)
         if entry is None:
             try:
-                self._files[path] = self._open(path)
+                self._files[path] = self._open(
+                    path, from_end=self.start_at_end and self._initial_pass
+                )
             except FileNotFoundError:
                 return 0
             entry = self._files[path]
         n = 0
-        for line in entry[0]:
+        fh = entry[0]
+        while line := fh.readline():  # readline (not iteration) keeps tell() usable
             rec = parse_line(line, source=str(path))
             if rec is None:
                 self.parse_errors += 1
@@ -121,6 +133,7 @@ class LogTailer:
             self._check_rotation()
             self._last_rotation_check = now
         n = sum(self._drain(p) for p in self.paths)
+        self._initial_pass = False
         if self.on_tick is not None:
             self.on_tick()
         return n
