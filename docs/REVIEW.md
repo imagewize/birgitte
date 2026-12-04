@@ -1,0 +1,78 @@
+# Repo review — 2026-12-04
+
+Review of `main` at `02741a1` (Phases 0–4, enforcement in dry-run). Baseline was
+green: 60 tests, ruff clean, `birgitte check` exit 0. Findings below were
+confirmed with a probe script, not inferred from reading alone.
+
+Strengths: small readable code; fail-open paths and audit log are consistent;
+dry-run default; nft args are passed as a list after `ipaddress` validation, so
+there is no injection path.
+
+Status key: **fixed** = landed on branch `fix/review-batch-1` with tests;
+**todo** = open.
+
+## Blockers for live mode
+
+| # | Finding | Status |
+|---|---|---|
+| 1 | Tailer read from byte 0 on startup, so a restart replayed the whole log and triage (wall-clock windows) saw history as one burst → false `ip_rate`/`repeat_path`/`error_mix`, old attacks re-blocked. | **fixed** — `start_at_end` (default on); later-appearing and rotated files read from 0. Triage still uses wall-clock `now`; fine for a live stream. |
+| 2 | Batch-level `block` blocks **every** IP in the batch. The LLM only sees HMAC hashes, so it can't name the attacker; one false-positive record in the same window gets a legitimate visitor blocked. No confidence floor either. | **todo** — needs a design decision (see below). |
+| 3 | No default protection against self-lockout; loopback/private IPs were blockable. Behind a proxy/CDN `remote_addr` is the proxy → one verdict = outage. | **fixed** — protected ranges skipped (`protect_private_ranges`, default true). Host's own public IP and a public-IP proxy still need `allowlist_ips`. |
+| 4 | `systemd/birgitte.service` runs unprivileged with `NoNewPrivileges=true` and no `CAP_NET_ADMIN`, so live `nft` calls fail (fail-open, but nothing is ever blocked). | **todo** |
+
+## Bugs
+
+| # | Finding | Status |
+|---|---|---|
+| 5 | `unblock` reported `ok: True` for any nft error (EPERM included). | **fixed** — only "no such file/does not exist" is tolerated. |
+| 6 | `_ip_windows` / `_ip_path` never deleted keys: 20k unique IPs/paths left 20,001 keys each. Violates the RAM budget; would fail the RAM-flat load test. | **fixed** — expired keys swept once per window. |
+| 7 | Truncation check compared the file with itself (same inode ⇒ same size), so copytruncate rotation stalled the tailer silently. | **fixed** — compares size to `fh.tell()`; reads via `readline`. |
+| 8 | `http.client.IncompleteRead`/`BadStatusLine` (not `OSError`) and `UnicodeDecodeError` escape `GatewayError` and crash `tail`; systemd restarts it. | **todo** |
+
+## Design gaps vs. stated principles
+
+- **Dead config keys.** `sanitizer.hash_ips`, `strip_cookies`, `drop_query_strings`,
+  `drop_bodies`, `agent.fail_open`, `agent.log_level` are never read. Setting
+  `hash_ips: false` silently still hashes. Wire them up or delete them.
+- **Localhost-only not enforced.** `gateway.local_url` / `api_url` accept any
+  host; a typo sends sanitized data off-box. urllib also follows redirects.
+- **`tail` echoes every record (incl. `raw`) to stdout** → journald stores full
+  IPs and query strings, duplicating the access log. Emit only verdict /
+  enforcement / alert lines by default.
+- **Synchronous LLM call in the read loop** with a 10 s timeout; a 3B CPU model
+  will often exceed it and fail open. Longer timeout, worker thread or circuit
+  breaker.
+- **Prompt injection (evasion).** UA/path go into the prompt verbatim; a crafted
+  UA can push toward `allow`. Let strong triage reasons (`scanner_ua`,
+  `critical_path`) floor the verdict at `challenge`.
+- **Docs drift.** `config.example.yaml` documents `alerts.*` as working;
+  Phase 5 is not implemented. AGENTS.md "Still owed" should list the open items.
+- **Small:** `ENFORCEMENT_TARGETS` duplicated in `config.py` and
+  `enforcement.py`; IPv6 scope IDs (`fe80::1%eth0`) pass `ipaddress` but nft
+  will likely reject them; mock `suggested_rule` mentions ipset, enforcement
+  uses nftables.
+
+## Todos (suggested order)
+
+1. [ ] **#2 Verdict attribution.** Choose one: (a) prompt returns the offending
+   IP hashes and the agent maps hash → IP; (b) block only IPs whose own triage
+   score/reasons clear a bar; (c) both. Add `enforcement.min_confidence`.
+   Test: batch with one attacker + one false-positive IP blocks only the attacker.
+2. [ ] **#4 systemd capabilities.** `AmbientCapabilities=CAP_NET_ADMIN` +
+   `CapabilityBoundingSet=CAP_NET_ADMIN`, keep `NoNewPrivileges`; update
+   `install.sh` and the Ansible role. Verify on the dev VM with a live block.
+3. [ ] **#8 Gateway exception handling.** Catch `http.client.HTTPException` and
+   `ValueError` in `VerdictClient.complete`; test with a transport raising
+   `IncompleteRead`. Also guard `emit_batch` so no single batch can kill the loop.
+4. [ ] Validate gateway URLs are loopback in `load_config`; disable redirects.
+5. [ ] Stop echoing raw records from `tail` by default (flag to re-enable).
+6. [ ] Wire up or remove dead config keys; add a config test that every
+   documented key is consumed.
+7. [ ] Verdict floor from strong triage reasons (prompt-injection mitigation).
+8. [ ] Move the LLM call off the read loop or add a circuit breaker.
+9. [ ] Mark `alerts.*` "not yet implemented" in `config.example.yaml` until
+   Phase 5 lands.
+10. [ ] Add the open items above to AGENTS.md "Still owed (Phase 6)" and keep
+    the live-mode attack replay gated on #2–#4.
+11. [ ] Phase 6 carry-overs: live nft block on a real box; sustained RAM-flat
+    load test (now meaningful after #6).
