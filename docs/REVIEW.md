@@ -18,7 +18,7 @@ Status key: **fixed** = landed on branch `fix/review-batch-1` with tests;
 | 1 | Tailer read from byte 0 on startup, so a restart replayed the whole log and triage (wall-clock windows) saw history as one burst → false `ip_rate`/`repeat_path`/`error_mix`, old attacks re-blocked. | **fixed** — `start_at_end` (default on); later-appearing and rotated files read from 0. Triage still uses wall-clock `now`; fine for a live stream. |
 | 2 | Batch-level `block` blocked **every** IP in the batch; the LLM only sees HMAC hashes and could not name the attacker, and there was no confidence floor. | **fixed** — verdict returns `offenders` (IP hashes); only those are blocked. No offenders named → only IPs with own triage score ≥ `fallback_min_ip_score` (1.5). `min_confidence` (0.7) gates all blocks. Hallucinated hashes match nothing. Skips and spared-IP counts are audit-logged. |
 | 3 | No default protection against self-lockout; loopback/private IPs were blockable. Behind a proxy/CDN `remote_addr` is the proxy → one verdict = outage. | **fixed** — protected ranges skipped (`protect_private_ranges`, default true). Host's own public IP and a public-IP proxy still need `allowlist_ips`. |
-| 4 | `systemd/birgitte.service` runs unprivileged with `NoNewPrivileges=true` and no `CAP_NET_ADMIN`, so live `nft` calls fail (fail-open, but nothing is ever blocked). | **todo** |
+| 4 | `systemd/birgitte.service` runs unprivileged with `NoNewPrivileges=true` and no `CAP_NET_ADMIN`, so live `nft` calls fail (fail-open, but nothing is ever blocked). | **todo** | **fixed** — unit grants `AmbientCapabilities`/`CapabilityBoundingSet=CAP_NET_ADMIN` (the Ansible role already did). Verified on the dev VM: `nft list tables` as `birgitte` under `NoNewPrivileges` fails EPERM without the capability and works with it. Live block replay still owed (Phase 6). |
 
 ## Bugs
 
@@ -27,7 +27,7 @@ Status key: **fixed** = landed on branch `fix/review-batch-1` with tests;
 | 5 | `unblock` reported `ok: True` for any nft error (EPERM included). | **fixed** — only "no such file/does not exist" is tolerated. |
 | 6 | `_ip_windows` / `_ip_path` never deleted keys: 20k unique IPs/paths left 20,001 keys each. Violates the RAM budget; would fail the RAM-flat load test. | **fixed** — expired keys swept once per window. |
 | 7 | Truncation check compared the file with itself (same inode ⇒ same size), so copytruncate rotation stalled the tailer silently. | **fixed** — compares size to `fh.tell()`; reads via `readline`. |
-| 8 | `http.client.IncompleteRead`/`BadStatusLine` (not `OSError`) and `UnicodeDecodeError` escape `GatewayError` and crash `tail`; systemd restarts it. | **todo** |
+| 8 | `http.client.IncompleteRead`/`BadStatusLine` (not `OSError`) and `UnicodeDecodeError` escape `GatewayError` and crash `tail`; systemd restarts it. | **todo** | **fixed** — `VerdictClient` wraps `HTTPException`/`ValueError`; `handle_batch` is a never-raising fail-open boundary for judge and enforcement. |
 
 ## Design gaps vs. stated principles
 
@@ -58,10 +58,10 @@ Status key: **fixed** = landed on branch `fix/review-batch-1` with tests;
    IP hashes and the agent maps hash → IP; (b) block only IPs whose own triage
    score/reasons clear a bar; (c) both. Add `enforcement.min_confidence`.
    Test: batch with one attacker + one false-positive IP blocks only the attacker.
-2. [ ] **#4 systemd capabilities.** `AmbientCapabilities=CAP_NET_ADMIN` +
+2. [x] **#4 systemd capabilities.** `AmbientCapabilities=CAP_NET_ADMIN` +
    `CapabilityBoundingSet=CAP_NET_ADMIN`, keep `NoNewPrivileges`; update
    `install.sh` and the Ansible role. Verify on the dev VM with a live block.
-3. [ ] **#8 Gateway exception handling.** Catch `http.client.HTTPException` and
+3. [x] **#8 Gateway exception handling.** Catch `http.client.HTTPException` and
    `ValueError` in `VerdictClient.complete`; test with a transport raising
    `IncompleteRead`. Also guard `emit_batch` so no single batch can kill the loop.
 4. [ ] Validate gateway URLs are loopback in `load_config`; disable redirects.

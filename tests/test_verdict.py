@@ -1,5 +1,6 @@
 """Verdict tests: prompt privacy, parsing/validation, client errors, Judge routing."""
 
+import http.client
 import json
 
 import pytest
@@ -159,3 +160,20 @@ def test_mock_verdict_names_only_attacking_hashes():
     j = Judge(_gw("local"), san, transport=mock_transport)
     v = j.judge_batch(Batch(opened_at=0.0, records=recs))
     assert v["offenders"] == [san.hash_ip("198.51.100.7")]
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        http.client.IncompleteRead(b""),
+        http.client.BadStatusLine("garbage"),
+        UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad byte"),
+    ],
+)
+def test_client_wraps_non_oserror_transport_failures(exc):
+    def broken(url, payload, timeout):
+        raise exc
+
+    c = VerdictClient("http://127.0.0.1:11434/v1", "m", transport=broken)
+    with pytest.raises(GatewayError):
+        c.complete([])

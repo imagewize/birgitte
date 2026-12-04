@@ -5,6 +5,7 @@ The agent only ever POSTs to a localhost OpenAI-compatible endpoint
 proxy). It never holds an API key — in api/hybrid mode the proxy adds it.
 """
 
+import http.client
 import json
 import re
 import urllib.error
@@ -117,7 +118,9 @@ class VerdictClient:
         }
         try:
             resp = _http_post_json(self.url, payload, self.timeout_s, self.transport)
-        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+        # ValueError covers JSONDecodeError and UnicodeDecodeError; HTTPException
+        # covers IncompleteRead/BadStatusLine, which are not OSErrors.
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
             raise GatewayError(f"gateway {self.url}: {exc}") from exc
         try:
             return resp["choices"][0]["message"]["content"]

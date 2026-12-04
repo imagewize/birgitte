@@ -18,6 +18,10 @@ fi
 usermod -aG adm "${SERVICE_USER}" 2>/dev/null || \
     echo "    warning: could not add ${SERVICE_USER} to adm group (log read access?)"
 
+if ! command -v nft >/dev/null 2>&1; then
+    echo "    warning: nft not found; install nftables before enabling enforcement.mode=live"
+fi
+
 echo "==> Installing package into ${PREFIX}"
 if ! python3 -m pip install --prefix "${PREFIX}" "${REPO_ROOT}"; then
     # PEP 668 externally-managed environments (Debian 12+, Ubuntu 24.04+)

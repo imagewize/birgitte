@@ -126,6 +126,50 @@ def _cmd_enforce(args) -> int:
     return 0 if out.get("ok") else 1
 
 
+def _emit_json(obj: dict) -> None:
+    print(json.dumps(obj, separators=(",", ":"), ensure_ascii=False), flush=True)
+
+
+def _alert(emit, error: str, **extra) -> None:
+    emit({"type": "alert", "level": "error", "error": error, **extra})
+
+
+def handle_batch(batch, judge, enforcer, emit) -> None:
+    """Judge a closed batch and enforce the verdict; never raises.
+
+    Any failure (gateway down, bad model output, enforcement error, or an
+    unexpected exception) becomes an alert and traffic keeps flowing: one bad
+    batch must not kill the tail loop.
+    """
+    if batch is None:
+        return
+    try:
+        verdict = judge.judge_batch(batch)
+    except (GatewayError, VerdictError) as exc:
+        _alert(emit, f"verdict failed, fail-open: {exc}")
+        return
+    except Exception as exc:  # noqa: BLE001 - fail-open boundary
+        _alert(emit, f"verdict failed unexpectedly, fail-open: {type(exc).__name__}: {exc}")
+        return
+    emit(
+        {
+            "type": "verdict",
+            "batch_count": len(batch.records),
+            "batch_max_score": round(batch.max_score, 3),
+            **verdict,
+        }
+    )
+    try:
+        actions = enforcer.apply_batch(batch, verdict, hash_ip=judge.sanitizer.hash_ip)
+    except Exception as exc:  # noqa: BLE001 - fail-open boundary
+        _alert(emit, f"enforcement failed unexpectedly, fail-open: {type(exc).__name__}: {exc}")
+        return
+    for action in actions:
+        if not action.get("ok"):
+            _alert(emit, f"enforcement failed, fail-open: {action.get('error')}", action=action)
+        emit({"type": "enforcement", **action})
+
+
 def _cmd_tail(args) -> int:
     cfg = load_config(args.config)
     w = cfg["watcher"]
@@ -139,60 +183,8 @@ def _cmd_tail(args) -> int:
     judge = Judge(cfg["gateway"], load_sanitizer(cfg))
     enforcer = Enforcer(cfg["enforcement"])
 
-    def emit_action(action: dict) -> None:
-        if not action.get("ok"):
-            print(
-                json.dumps(
-                    {
-                        "type": "alert",
-                        "level": "error",
-                        "error": f"enforcement failed, fail-open: {action.get('error')}",
-                        "action": action,
-                    },
-                    separators=(",", ":"),
-                    ensure_ascii=False,
-                ),
-                flush=True,
-            )
-        line = json.dumps(
-            {"type": "enforcement", **action}, separators=(",", ":"), ensure_ascii=False
-        )
-        print(line, flush=True)
-
     def emit_batch(batch) -> None:
-        if batch is None:
-            return
-        try:
-            verdict = judge.judge_batch(batch)
-        except (GatewayError, VerdictError) as exc:
-            print(
-                json.dumps(
-                    {
-                        "type": "alert",
-                        "level": "error",
-                        "error": f"verdict failed, fail-open: {exc}",
-                    },
-                    separators=(",", ":"),
-                    ensure_ascii=False,
-                ),
-                flush=True,
-            )
-            return
-        print(
-            json.dumps(
-                {
-                    "type": "verdict",
-                    "batch_count": len(batch.records),
-                    "batch_max_score": round(batch.max_score, 3),
-                    **verdict,
-                },
-                separators=(",", ":"),
-                ensure_ascii=False,
-            ),
-            flush=True,
-        )
-        for action in enforcer.apply_batch(batch, verdict, hash_ip=judge.sanitizer.hash_ip):
-            emit_action(action)
+        handle_batch(batch, judge, enforcer, _emit_json)
 
     def emit(rec: dict) -> None:
         print(json.dumps(rec, separators=(",", ":"), ensure_ascii=False), flush=True)
