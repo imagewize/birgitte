@@ -10,6 +10,7 @@ COMBINED_RE = re.compile(
     r'"(?P<request>[^"]*)" '
     r"(?P<status>\d{3}) (?P<bytes>\d+|-)"
     r'(?: "(?P<referer>[^"]*)" "(?P<ua>[^"]*)")?'
+    r'(?: "(?P<xff>[^"]*)")?'  # Trellis main format appends "$http_x_forwarded_for"
     r"\s*$"
 )
 
@@ -47,7 +48,7 @@ def _clean(value) -> str | None:
     return value if value not in (None, "", "-") else None
 
 
-def _record(ts, ip, request, status, nbytes, referer, ua, source, raw) -> dict:
+def _record(ts, ip, request, status, nbytes, referer, ua, source, raw, xff=None) -> dict:
     method, path, proto = _split_request(request or "")
     return {
         "ts": ts,
@@ -59,6 +60,7 @@ def _record(ts, ip, request, status, nbytes, referer, ua, source, raw) -> dict:
         "bytes": int(nbytes) if str(nbytes).isdigit() else 0,
         "referer": _clean(referer),
         "ua": _clean(ua),
+        "xff": _clean(xff),
         "source": source,
         "raw": raw,
     }
@@ -81,6 +83,7 @@ def _parse_json_line(obj: dict, source: str, raw: str) -> dict:
         ua=pick("http_user_agent", "user_agent", "ua"),
         source=source,
         raw=raw,
+        xff=pick("http_x_forwarded_for", "x_forwarded_for", "xff"),
     )
 
 
@@ -111,4 +114,5 @@ def parse_line(line: str, source: str = "<stdin>") -> dict | None:
         ua=g["ua"],
         source=source,
         raw=raw,
+        xff=g.get("xff"),
     )
