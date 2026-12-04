@@ -21,14 +21,39 @@ ENFORCEMENT_TARGETS = ("nftables",)
 DEFAULT_TABLE = "birgitte"
 DEFAULT_INPUT_PRIORITY = -10  # before ferm's filter INPUT (priority 0)
 
+DEFAULT_BLOCK_PORTS = (80, 443)
+
+# Idempotent: `add` is a no-op for objects that already exist, so this is safe to
+# run on every start. The sets (and the blocks in them) are never flushed.
 NFT_BOOTSTRAP = """\
 add table inet {table}
 add set inet {table} blocked4 {{ type ipv4_addr; flags timeout; }}
 add set inet {table} blocked6 {{ type ipv6_addr; flags timeout; }}
 add chain inet {table} input {{ type filter hook input priority {priority}; policy accept; }}
-add rule inet {table} input ip saddr @blocked4 drop
-add rule inet {table} input ip6 saddr @blocked6 drop
+flush chain inet {table} input
 """
+
+
+def build_rules(table: str, ports) -> str:
+    """The drop rules for the blocked sets, as nft script lines.
+
+    With ports (default 80/443), only web traffic from a blocked address is
+    dropped, tcp and udp (HTTP/3 runs over udp/443). SSH and every other
+    service stay reachable, so a block can never lock an operator out of the
+    host. An empty ports list restores the original behaviour: drop everything.
+    """
+    ports = [int(p) for p in (ports or [])]
+    rules = []
+    for fam, name in (("ip", "blocked4"), ("ip6", "blocked6")):
+        if not ports:
+            rules.append(f"add rule inet {table} input {fam} saddr @{name} drop")
+            continue
+        portset = ", ".join(str(p) for p in ports)
+        for proto in ("tcp", "udp"):
+            rules.append(
+                f"add rule inet {table} input {fam} saddr @{name} {proto} dport {{ {portset} }} drop"
+            )
+    return "\n".join(rules) + "\n"
 
 
 # Never auto-blocked: blocking these locks out the host itself, its LAN, or the
@@ -101,6 +126,8 @@ class Enforcer:
         self.priority = int(enforcement_cfg.get("nft_input_priority", DEFAULT_INPUT_PRIORITY))
         self.min_confidence = float(enforcement_cfg.get("min_confidence", 0.7))
         self.fallback_min_score = float(enforcement_cfg.get("fallback_min_ip_score", 1.5))
+        ports = enforcement_cfg.get("block_ports", list(DEFAULT_BLOCK_PORTS))
+        self.block_ports = [int(p) for p in (ports or [])]
         self.protect_private = bool(enforcement_cfg.get("protect_private_ranges", True))
         self.allowlist = [
             ipaddress.ip_network(c, strict=False)
@@ -125,18 +152,21 @@ class Enforcer:
         return "blocked4" if addr.version == 4 else "blocked6"
 
     def _ensure_ruleset(self) -> str | None:
-        """Create the dedicated table/chain/sets once. Returns an error string or None."""
+        """Create (or re-apply) the dedicated table/chain/sets/rules once per process.
+
+        One atomic nft transaction: the rules are replaced in place, so a changed
+        `block_ports` takes effect on restart and an old full-drop ruleset from
+        an earlier version is migrated without a window of no protection.
+        Returns an error string or None."""
         if self._ruleset_ready:
             return None
         try:
-            probe = self._runner(["list", "table", "inet", self.table])
-            if probe.returncode != 0:
-                boot = self._runner(
-                    ["-f", "-"],
-                    stdin=NFT_BOOTSTRAP.format(table=self.table, priority=self.priority),
-                )
-                if boot.returncode != 0:
-                    return f"nft bootstrap failed: {boot.stderr.strip()}"
+            script = NFT_BOOTSTRAP.format(table=self.table, priority=self.priority) + build_rules(
+                self.table, self.block_ports
+            )
+            boot = self._runner(["-f", "-"], stdin=script)
+            if boot.returncode != 0:
+                return f"nft bootstrap failed: {boot.stderr.strip()}"
             self._ruleset_ready = True
             return None
         except (subprocess.TimeoutExpired, OSError) as exc:

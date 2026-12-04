@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0 — 2026-12-05
+
+### Changed
+
+- **Blocks no longer cut SSH (or any non-web service).** The nftables rules now
+  drop only `tcp`/`udp` ports 80 and 443 from a blocked address instead of all
+  inbound traffic. Previously `ip saddr @blocked4 drop` matched every port, so
+  a block (for example of an operator IP that was not allowlisted) also locked
+  that address out of SSH for the whole TTL.
+- New `enforcement.block_ports` (default `[80, 443]`). An empty list restores
+  the old drop-everything behaviour.
+- The ruleset is re-applied atomically on every agent start (`flush chain` plus
+  the rules in one `nft -f` transaction; the blocked sets are not touched), so
+  a changed `block_ports`, or an upgrade from 0.3.x with the old full-drop
+  rules, takes effect on restart with no unprotected window. Because the chain
+  is flushed, changing `nft_input_priority` of an existing table still needs
+  `nft delete table inet birgitte` first.
+
+Untested against a real nft in CI (the suite uses a fake runner). Validate the
+generated script on the host with `nft -c -f -` before enabling live mode.
+
 ## 0.3.0 — 2026-12-04
 
 ### Added
