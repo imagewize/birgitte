@@ -31,9 +31,11 @@ Status key: **fixed** = landed on branch `fix/review-batch-1` with tests;
 
 ## Design gaps vs. stated principles
 
-- **Dead config keys.** `sanitizer.hash_ips`, `strip_cookies`, `drop_query_strings`,
-  `drop_bodies`, `agent.fail_open`, `agent.log_level` are never read. Setting
-  `hash_ips: false` silently still hashes. Wire them up or delete them.
+- ~~**Dead config keys.**~~ **fixed** — `sanitizer.hash_ips` and `drop_query_strings`
+  are wired up (local mode only); `strip_cookies`, `drop_bodies`, `agent.fail_open=false`
+  and `triage.onnx_model_path` are rejected by `load_config` with an explanation;
+  `agent.log_level` configures stdlib logging on stderr. `tests/test_config_keys.py`
+  fails if a documented key is not read by the code.
 - **Localhost-only not enforced.** `gateway.local_url` / `api_url` accept any
   host; a typo sends sanitized data off-box. urllib also follows redirects.
 - **`tail` echoes every record (incl. `raw`) to stdout** → journald stores full
@@ -66,11 +68,11 @@ Status key: **fixed** = landed on branch `fix/review-batch-1` with tests;
    `IncompleteRead`. Also guard `emit_batch` so no single batch can kill the loop.
 4. [ ] Validate gateway URLs are loopback in `load_config`; disable redirects.
 5. [ ] Stop echoing raw records from `tail` by default (flag to re-enable).
-6. [ ] Wire up or remove dead config keys; add a config test that every
+6. [x] Wire up or remove dead config keys; add a config test that every
    documented key is consumed.
 7. [ ] Verdict floor from strong triage reasons (prompt-injection mitigation).
 8. [ ] Move the LLM call off the read loop or add a circuit breaker.
-9. [ ] Mark `alerts.*` "not yet implemented" in `config.example.yaml` until
+9. [x] Mark `alerts.*` "not yet implemented" in `config.example.yaml` until
    Phase 5 lands.
 10. [ ] Add the open items above to AGENTS.md "Still owed (Phase 6)" and keep
     the live-mode attack replay gated on #2–#4.

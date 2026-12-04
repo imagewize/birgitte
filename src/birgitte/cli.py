@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import logging
 import sys
 import time
 from pathlib import Path
@@ -126,6 +127,9 @@ def _cmd_enforce(args) -> int:
     return 0 if out.get("ok") else 1
 
 
+log = logging.getLogger("birgitte")
+
+
 def _emit_json(obj: dict) -> None:
     print(json.dumps(obj, separators=(",", ":"), ensure_ascii=False), flush=True)
 
@@ -149,6 +153,7 @@ def handle_batch(batch, judge, enforcer, emit) -> None:
         _alert(emit, f"verdict failed, fail-open: {exc}")
         return
     except Exception as exc:  # noqa: BLE001 - fail-open boundary
+        log.exception("unexpected error while judging a batch")
         _alert(emit, f"verdict failed unexpectedly, fail-open: {type(exc).__name__}: {exc}")
         return
     emit(
@@ -162,6 +167,7 @@ def handle_batch(batch, judge, enforcer, emit) -> None:
     try:
         actions = enforcer.apply_batch(batch, verdict, hash_ip=judge.sanitizer.hash_ip)
     except Exception as exc:  # noqa: BLE001 - fail-open boundary
+        log.exception("unexpected error while enforcing a verdict")
         _alert(emit, f"enforcement failed unexpectedly, fail-open: {type(exc).__name__}: {exc}")
         return
     for action in actions:
@@ -172,6 +178,12 @@ def handle_batch(batch, judge, enforcer, emit) -> None:
 
 def _cmd_tail(args) -> int:
     cfg = load_config(args.config)
+    logging.basicConfig(
+        level=str(cfg["agent"].get("log_level", "INFO")).upper(),
+        stream=sys.stderr,
+        format="%(message)s",
+        force=True,
+    )
     w = cfg["watcher"]
     t = cfg.get("triage", {})
     ring = RingBuffer(maxlen=w.get("ring_buffer_lines", 10000))
@@ -198,21 +210,29 @@ def _cmd_tail(args) -> int:
         poll_interval=w.get("poll_interval_s", 0.5),
         rotation_check_interval_s=w.get("rotation_check_interval_s", 5.0),
     )
-    print(
-        f"birgitte {__version__}: tailing {len(w['log_paths'])} log(s), ring={ring.maxlen}, "
-        f"triage window={engine.window_seconds}s batch_max={engine.batch_max_lines} "
-        f"threshold={engine.th['suspicion_threshold']}, "
-        f"enforcement={enforcer.mode}/{enforcer.target}, Ctrl-C to stop",
-        file=sys.stderr,
+    log.info(
+        "birgitte %s: tailing %d log(s), ring=%d, triage window=%ss batch_max=%d "
+        "threshold=%s, enforcement=%s/%s, Ctrl-C to stop",
+        __version__,
+        len(w["log_paths"]),
+        ring.maxlen,
+        engine.window_seconds,
+        engine.batch_max_lines,
+        engine.th["suspicion_threshold"],
+        enforcer.mode,
+        enforcer.target,
     )
     try:
         tailer.run()
     except KeyboardInterrupt:
         pass
-    print(
-        f"stopped: emitted={tailer.emitted} parse_errors={tailer.parse_errors} "
-        f"ring_kept={len(ring)} dropped={ring.dropped} triage={engine.stats}",
-        file=sys.stderr,
+    log.info(
+        "stopped: emitted=%d parse_errors=%d ring_kept=%d dropped=%d triage=%s",
+        tailer.emitted,
+        tailer.parse_errors,
+        len(ring),
+        ring.dropped,
+        engine.stats,
     )
     return 0
 
