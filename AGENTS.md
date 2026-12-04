@@ -160,6 +160,8 @@ birgitte/
   structured logging (stdlib `logging`, JSON lines to stdout). Docstrings on
   public functions; comments describe behavior, not deliberation.
 - **Commits:** small, one phase-step each, message in imperative mood.
+- **Releases:** the GitHub release title is always the tag itself (`v0.2.0`,
+  not "v0.2.0: summary"); put the summary in the release notes.
 - **Never edit `README.md`'s design principles or this file's
   "Non-negotiable" section** without an explicit human decision recorded in
   the commit message.
