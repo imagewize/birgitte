@@ -1,0 +1,195 @@
+"""Deterministic enforcement: verdicts -> firewall actions, dry-run first.
+
+The LLM recommends; the firewall decides. Phase 4 starts in dry-run: every
+action is audit-logged and nothing touches the network until the attack
+replay passes in live mode. Every block carries a TTL (auto-expiry) and can
+be reversed manually via `birgitte enforce --action unblock`.
+
+nftables backend: a dedicated `inet birgitte` table with a base chain at the
+input hook. Trellis's ferm role manages its own chains in `ip filter`, so the
+two never clobber each other; fail2ban's iptables-nft rules live there too.
+"""
+
+import ipaddress
+import json
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+ENFORCEMENT_TARGETS = ("nftables",)
+
+DEFAULT_TABLE = "birgitte"
+DEFAULT_INPUT_PRIORITY = -10  # before ferm's filter INPUT (priority 0)
+
+NFT_BOOTSTRAP = """\
+add table inet {table}
+add set inet {table} blocked4 {{ type ipv4_addr; flags timeout; }}
+add set inet {table} blocked6 {{ type ipv6_addr; flags timeout; }}
+add chain inet {table} input {{ type filter hook input priority {priority}; policy accept; }}
+add rule inet {table} input ip saddr @blocked4 drop
+add rule inet {table} input ip6 saddr @blocked6 drop
+"""
+
+
+def _utcnow() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _run_nft(args: list[str], stdin: str | None = None, timeout: float = 10.0):
+    """Run the nft CLI. Returns the CompletedProcess; raises on timeout/OSError."""
+    return subprocess.run(
+        ["nft", *args],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+class Enforcer:
+    """Applies verdicts deterministically. Never raises on backend failure —
+    fail-open: the action is returned with ok=False and the caller alerts."""
+
+    def __init__(self, enforcement_cfg: dict, runner=None, audit_path=None):
+        self.mode = enforcement_cfg.get("mode", "dry-run")
+        self.target = enforcement_cfg.get("target", "nftables")
+        if self.target not in ENFORCEMENT_TARGETS:
+            raise ValueError(f"enforcement.target must be one of {ENFORCEMENT_TARGETS}")
+        self.ttl = int(enforcement_cfg.get("block_ttl_seconds", 3600))
+        self.table = enforcement_cfg.get("nft_table", DEFAULT_TABLE)
+        self.priority = int(enforcement_cfg.get("nft_input_priority", DEFAULT_INPUT_PRIORITY))
+        self.allowlist = [
+            ipaddress.ip_network(c, strict=False)
+            for c in enforcement_cfg.get("allowlist_ips", [])
+            if c
+        ]
+        self.audit_log = Path(
+            audit_path or enforcement_cfg.get("audit_log", "/var/lib/birgitte/audit.log")
+        )
+        self._runner = runner or _run_nft
+        self._ruleset_ready = False
+
+    def is_allowlisted(self, ip: str) -> bool:
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            return False
+        return any(addr in net for net in self.allowlist)
+
+    def _set_for(self, ip: str) -> str:
+        addr = ipaddress.ip_address(ip)  # raises ValueError on garbage
+        return "blocked4" if addr.version == 4 else "blocked6"
+
+    def _ensure_ruleset(self) -> str | None:
+        """Create the dedicated table/chain/sets once. Returns an error string or None."""
+        if self._ruleset_ready:
+            return None
+        try:
+            probe = self._runner(["list", "table", "inet", self.table])
+            if probe.returncode != 0:
+                boot = self._runner(
+                    ["-f", "-"],
+                    stdin=NFT_BOOTSTRAP.format(table=self.table, priority=self.priority),
+                )
+                if boot.returncode != 0:
+                    return f"nft bootstrap failed: {boot.stderr.strip()}"
+            self._ruleset_ready = True
+            return None
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            return f"nft ensure_ruleset: {exc}"
+
+    def _audit(self, action: dict) -> dict:
+        action = {"ts": _utcnow(), **action}
+        try:
+            self.audit_log.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.audit_log, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(action, ensure_ascii=False) + "\n")
+        except OSError:
+            pass  # audit failure must never break enforcement or traffic
+        return action
+
+    def _apply(self, action: str, ip: str, reason: str, verdict: dict | None) -> dict:
+        base = {
+            "action": action,
+            "ip": ip,
+            "mode": self.mode,
+            "target": self.target,
+            "ttl_seconds": self.ttl if action == "block" else None,
+            "reason": reason,
+            "verdict": verdict.get("verdict") if verdict else None,
+            "severity": verdict.get("severity") if verdict else None,
+        }
+        if not ip:
+            return self._audit({**base, "ok": False, "error": "no ip in record"})
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            return self._audit({**base, "ok": False, "error": f"invalid ip {ip!r}"})
+        if action == "block" and self.is_allowlisted(ip):
+            return self._audit({**base, "ok": True, "skipped": "allowlisted"})
+        if self.mode == "dry-run":
+            cmd = self._command(action, ip)
+            return self._audit({**base, "ok": True, "dry_run": True, "would_run": cmd})
+        err = self._ensure_ruleset()
+        if err:
+            return self._audit({**base, "ok": False, "error": err})
+        cmd = self._command(action, ip)
+        try:
+            proc = self._runner(cmd[1:])
+            if proc.returncode != 0 and not (action == "unblock"):
+                err = proc.stderr.strip() or "nft error"
+                return self._audit({**base, "ok": False, "error": err, "command": cmd})
+            return self._audit({**base, "ok": True, "command": cmd})
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            return self._audit({**base, "ok": False, "error": str(exc), "command": cmd})
+
+    def _command(self, action: str, ip: str) -> list[str]:
+        nft_set = self._set_for(ip)
+        if action == "block":
+            return [
+                "nft",
+                "add",
+                "element",
+                "inet",
+                self.table,
+                nft_set,
+                f"{{ {ip} timeout {self.ttl}s }}",
+            ]
+        return ["nft", "delete", "element", "inet", self.table, nft_set, f"{{ {ip} }}"]
+
+    def block(self, ip: str, reason: str = "", verdict: dict | None = None) -> dict:
+        return self._apply("block", ip, reason, verdict)
+
+    def unblock(self, ip: str, reason: str = "manual unblock") -> dict:
+        return self._apply("unblock", ip, reason, None)
+
+    def apply_batch(self, batch, verdict: dict) -> list[dict]:
+        """Enforce a verdict over a triage batch: block each unique source IP
+        when the verdict is 'block'. Allowlisted IPs are never blocked."""
+        if verdict.get("verdict") != "block":
+            return []
+        seen: set[str] = set()
+        actions = []
+        for rec in batch.records:
+            ip = rec.get("ip", "")
+            if ip in seen:
+                continue
+            seen.add(ip)
+            actions.append(self.block(ip, reason=verdict.get("reason", ""), verdict=verdict))
+        return actions
+
+    def list_blocks(self) -> dict:
+        """Current contents of the birgitte nft table (read-only)."""
+        if self.mode == "dry-run":
+            return {"mode": self.mode, "note": "dry-run: no firewall state", "table": self.table}
+        try:
+            proc = self._runner(["list", "table", "inet", self.table])
+            return {
+                "mode": self.mode,
+                "table": self.table,
+                "ok": proc.returncode == 0,
+                "ruleset": proc.stdout if proc.returncode == 0 else proc.stderr.strip(),
+            }
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            return {"mode": self.mode, "table": self.table, "ok": False, "error": str(exc)}

@@ -1,0 +1,294 @@
+"""Phase 4 tests: deterministic enforcement — dry-run, nftables backend,
+allowlist, audit log, fail-open — plus the fake-log -> triage -> mocked LLM
+-> enforcement dry-run integration leg."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from birgitte.enforcement import Enforcer
+from birgitte.logparse import parse_line
+from birgitte.triage import Batch, TriageEngine
+from birgitte.verdict import Judge, mock_transport
+
+FIXTURES = Path(__file__).parent / "fixtures"
+ATTACK_IP = "198.51.100.23"  # TEST-NET-2, sqlmap line in access.sample.log
+
+
+class FakeProc:
+    def __init__(self, returncode=0, stdout="", stderr=""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+class FakeRunner:
+    """Records nft invocations; queue return codes or exceptions per call."""
+
+    def __init__(self, results=None):
+        self.calls: list[tuple] = []
+        self._results = list(results or [])
+
+    def __call__(self, args, stdin=None, timeout=10.0):
+        self.calls.append((list(args), stdin))
+        if self._results:
+            r = self._results.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r
+        return FakeProc(0)
+
+
+def make_enforcer(tmp_path, runner=None, **overrides):
+    cfg = {
+        "mode": "dry-run",
+        "target": "nftables",
+        "block_ttl_seconds": 3600,
+        "allowlist_ips": [],
+        "audit_log": str(tmp_path / "audit.log"),
+        **overrides,
+    }
+    return Enforcer(cfg, runner=runner)
+
+
+def read_audit(tmp_path) -> list[dict]:
+    p = tmp_path / "audit.log"
+    if not p.exists():
+        return []
+    return [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
+
+
+def test_dry_run_block_logs_without_touching_nft(tmp_path):
+    runner = FakeRunner()
+    enf = make_enforcer(tmp_path, runner=runner)
+    verdict = {"verdict": "block", "severity": "critical"}
+    action = enf.block(ATTACK_IP, reason="sqlmap", verdict=verdict)
+    assert action["ok"] is True
+    assert action["dry_run"] is True
+    assert action["mode"] == "dry-run"
+    assert runner.calls == []  # no subprocess in dry-run
+    assert "add" in action["would_run"][1] and ATTACK_IP in action["would_run"][-1]
+    assert "timeout 3600s" in action["would_run"][-1]
+    audit = read_audit(tmp_path)
+    assert len(audit) == 1 and audit[0]["ip"] == ATTACK_IP and audit[0]["action"] == "block"
+
+
+def test_allowlist_never_blocked(tmp_path):
+    runner = FakeRunner()
+    enf = make_enforcer(
+        tmp_path,
+        runner=runner,
+        mode="live",
+        allowlist_ips=["203.0.113.0/24", "198.51.100.23"],
+    )
+    a1 = enf.block("203.0.113.10")
+    a2 = enf.block(ATTACK_IP)
+    assert a1["skipped"] == "allowlisted" and a2["skipped"] == "allowlisted"
+    assert runner.calls == []  # allowlisted IPs never reach nft, even live
+    a3 = enf.block("198.51.100.99")
+    assert a3["ok"] is True and a3.get("skipped") is None
+
+
+def test_live_block_bootstraps_table_then_adds_element(tmp_path):
+    # first call (list table) says missing -> bootstrap; then add element
+    runner = FakeRunner(results=[FakeProc(1, stderr="No such file"), FakeProc(0), FakeProc(0)])
+    enf = make_enforcer(tmp_path, runner=runner, mode="live")
+    action = enf.block(ATTACK_IP, reason="attack")
+    assert action["ok"] is True
+    cmds = [c[0] for c in runner.calls]
+    assert cmds[0][:3] == ["list", "table", "inet"]
+    assert cmds[1] == ["-f", "-"]
+    bootstrap = runner.calls[1][1]
+    assert "add table inet birgitte" in bootstrap
+    assert "hook input priority -10" in bootstrap
+    assert "blocked4" in bootstrap and "blocked6" in bootstrap
+    assert cmds[2][0:3] == ["add", "element", "inet"]
+    assert cmds[2][3] == "birgitte" and cmds[2][4] == "blocked4"
+    assert ATTACK_IP in cmds[2][5] and "timeout 3600s" in cmds[2][5]
+
+
+def test_live_block_ipv6_uses_blocked6(tmp_path):
+    runner = FakeRunner(results=[FakeProc(0), FakeProc(0)])  # table exists, add ok
+    enf = make_enforcer(tmp_path, runner=runner, mode="live")
+    action = enf.block("2001:db8::1", reason="v6 probe")
+    assert action["ok"] is True
+    assert runner.calls[-1][0][4] == "blocked6"
+    assert "2001:db8::1" in runner.calls[-1][0][5]
+
+
+def test_unblock_deletes_element(tmp_path):
+    runner = FakeRunner(results=[FakeProc(0), FakeProc(0)])
+    enf = make_enforcer(tmp_path, runner=runner, mode="live")
+    action = enf.unblock(ATTACK_IP)
+    assert action["ok"] is True
+    cmd = runner.calls[-1][0]
+    assert cmd[0:3] == ["delete", "element", "inet"]
+    assert ATTACK_IP in cmd[-1]
+
+
+def test_unblock_missing_element_is_ok(tmp_path):
+    runner = FakeRunner(results=[FakeProc(0), FakeProc(1, stderr="No such file or directory")])
+    enf = make_enforcer(tmp_path, runner=runner, mode="live")
+    assert enf.unblock(ATTACK_IP)["ok"] is True
+
+
+def test_fail_open_on_nft_crash(tmp_path):
+    runner = FakeRunner(results=[OSError("boom")])
+    enf = make_enforcer(tmp_path, runner=runner, mode="live")
+    action = enf.block(ATTACK_IP, reason="attack")  # must not raise
+    assert action["ok"] is False
+    assert "boom" in action["error"]
+    assert read_audit(tmp_path)[0]["ok"] is False
+
+
+def test_fail_open_on_timeout(tmp_path):
+    runner = FakeRunner(results=[subprocess.TimeoutExpired(cmd="nft", timeout=10)])
+    enf = make_enforcer(tmp_path, runner=runner, mode="live")
+    assert enf.block(ATTACK_IP)["ok"] is False
+
+
+def test_nft_error_reported_not_raised(tmp_path):
+    runner = FakeRunner(results=[FakeProc(0), FakeProc(1, stderr="permission denied")])
+    enf = make_enforcer(tmp_path, runner=runner, mode="live")
+    action = enf.block(ATTACK_IP)
+    assert action["ok"] is False and "permission denied" in action["error"]
+
+
+def test_invalid_ip_rejected(tmp_path):
+    enf = make_enforcer(tmp_path, runner=FakeRunner())
+    action = enf.block("not-an-ip")
+    assert action["ok"] is False and "invalid ip" in action["error"]
+
+
+def test_apply_batch_only_on_block_verdict_and_dedups(tmp_path):
+    enf = make_enforcer(tmp_path, runner=FakeRunner())
+    recs = [
+        {"ip": ATTACK_IP, "path": "/x"},
+        {"ip": ATTACK_IP, "path": "/y"},
+        {"ip": "203.0.113.55", "path": "/z"},
+    ]
+    batch = Batch(opened_at=0.0, records=recs)
+    assert enf.apply_batch(batch, {"verdict": "allow"}) == []
+    assert enf.apply_batch(batch, {"verdict": "challenge"}) == []
+    actions = enf.apply_batch(batch, {"verdict": "block", "reason": "scanner", "severity": "high"})
+    assert len(actions) == 2  # deduped
+    assert {a["ip"] for a in actions} == {ATTACK_IP, "203.0.113.55"}
+    assert all(a["action"] == "block" and a["reason"] == "scanner" for a in actions)
+
+
+def test_apply_batch_skips_allowlisted_in_batch(tmp_path):
+    enf = make_enforcer(tmp_path, runner=FakeRunner(), allowlist_ips=[ATTACK_IP])
+    batch = Batch(opened_at=0.0, records=[{"ip": ATTACK_IP}, {"ip": "203.0.113.55"}])
+    actions = enf.apply_batch(batch, {"verdict": "block"})
+    by_ip = {a["ip"]: a for a in actions}
+    assert by_ip[ATTACK_IP].get("skipped") == "allowlisted"
+    assert "skipped" not in by_ip["203.0.113.55"]
+
+
+def test_list_blocks_dry_run_vs_live(tmp_path):
+    enf = make_enforcer(tmp_path, runner=FakeRunner())
+    out = enf.list_blocks()
+    assert out["mode"] == "dry-run" and "no firewall state" in out["note"]
+    runner = FakeRunner(results=[FakeProc(0, stdout="table inet birgitte { set blocked4 ... }")])
+    enf_live = make_enforcer(tmp_path, runner=runner, mode="live")
+    out_live = enf_live.list_blocks()
+    assert out_live["ok"] is True and "blocked4" in out_live["ruleset"]
+
+
+def test_audit_log_is_json_lines_with_what_when_why(tmp_path):
+    enf = make_enforcer(tmp_path, runner=FakeRunner())
+    enf.block(ATTACK_IP, reason="sqlmap", verdict={"verdict": "block", "severity": "critical"})
+    enf.unblock(ATTACK_IP, reason="false positive, reversed")
+    audit = read_audit(tmp_path)
+    assert [a["action"] for a in audit] == ["block", "unblock"]
+    for a in audit:
+        assert a["ts"] and a["ip"] and a["mode"] and a["action"]
+    assert audit[0]["severity"] == "critical" and audit[0]["ttl_seconds"] == 3600
+
+
+def test_bad_target_rejected(tmp_path):
+    with pytest.raises(ValueError):
+        make_enforcer(tmp_path, target="crowdsec")
+
+
+def test_cli_enforce_subcommand_dry_run(tmp_path, capsys):
+    import yaml
+
+    from birgitte.cli import main
+
+    cfg = {
+        "watcher": {"log_paths": ["/nonexistent.log"]},
+        "triage": {},
+        "gateway": {"mode": "local", "local_url": "http://127.0.0.1:1/v1", "model": "m"},
+        "sanitizer": {},
+        "enforcement": {
+            "mode": "dry-run",
+            "target": "nftables",
+            "block_ttl_seconds": 600,
+            "allowlist_ips": ["203.0.113.0/24"],
+            "audit_log": str(tmp_path / "audit.log"),
+        },
+        "alerts": {},
+        "agent": {},
+    }
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg))
+    rc = main(
+        [
+            "enforce",
+            "--config",
+            str(cfg_path),
+            "--action",
+            "block",
+            "--ip",
+            ATTACK_IP,
+            "--reason",
+            "cli dry-run test",
+        ]
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["type"] == "enforcement" and out["dry_run"] is True and out["ok"] is True
+    assert out["ttl_seconds"] == 600
+    rc2 = main(["enforce", "--config", str(cfg_path), "--action", "block", "--ip", "203.0.113.10"])
+    out2 = json.loads(capsys.readouterr().out)
+    assert rc2 == 0 and out2.get("skipped") == "allowlisted"
+    audit = read_audit(tmp_path)
+    assert [a["action"] for a in audit] == ["block", "block"]
+
+
+# --- integration: fake log -> triage -> mocked LLM -> enforcement dry-run ---
+
+
+def test_pipeline_attack_replay_enforcement_dry_run(tmp_path):
+    lines = (FIXTURES / "access.sample.log").read_text().splitlines()
+    records = [r for r in (parse_line(line, "sample") for line in lines) if r]
+    engine = TriageEngine(window_seconds=60, batch_max_lines=50)
+    batch = None
+    t0 = 1_700_000_000.0
+    for i, rec in enumerate(records):
+        batch = engine.process(rec, now=t0 + i) or batch
+    batch = engine.maybe_flush(now=t0 + 200) or batch
+    assert batch is not None and any(r["ip"] == ATTACK_IP for r in batch.records)
+
+    from birgitte.sanitizer import Sanitizer
+
+    judge = Judge(
+        {"mode": "local", "local_url": "http://127.0.0.1:1/v1", "model": "mock"},
+        Sanitizer(b"0123456789abcdef"),
+        transport=mock_transport,
+    )
+    verdict = judge.judge_batch(batch)
+    assert verdict["verdict"] == "block"
+
+    runner = FakeRunner()
+    enf = make_enforcer(tmp_path, runner=runner, allowlist_ips=["203.0.113.0/24"])
+    actions = enf.apply_batch(batch, verdict)
+    assert runner.calls == []  # dry-run: nothing executed
+    blocked = [a for a in actions if a["action"] == "block" and "skipped" not in a]
+    assert any(a["ip"] == ATTACK_IP for a in blocked)
+    assert all(a["ip"] != "203.0.113.10" for a in blocked)  # allowlist CIDR respected
+    assert all(a["dry_run"] for a in actions)
+    assert read_audit(tmp_path), "every action audit-logged"

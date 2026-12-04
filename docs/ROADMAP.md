@@ -5,15 +5,17 @@ Each phase ends with something runnable and verifiable.
 
 ## Status snapshot (2026-12-04)
 
-Phases 0–3 done: 43 tests pass, ruff clean. The pipeline runs end to end up to
-the verdict (`birgitte tail`); enforcement is dry-run-only until Phase 4.
+Phases 0–4 done (enforcement live in dry-run): 60 tests pass, ruff clean. The
+pipeline runs end to end (`birgitte tail` → verdict → enforcement action,
+dry-run); nothing blocks until the live attack replay passes on the server.
 Key numbers: ~96k lines/s replay (ring kept 10k / dropped 190k at 200k lines),
 triage PR 1.000 on the 27-record labelled fixture, verdict ≈$1.60 per 100k
 requests (api mode), fail-open verified live. Dev commands and CLI reference:
 see `AGENTS.md` → "Current state".
 
-Next: Phase 4 (enforcement, dry-run first) and Phase 7 (Ansible role for
-Trellis) — the maintainer wants the Ansible part next.
+Next: flip `enforcement.mode: live` after the on-server attack replay, then
+Phase 5 (alerting) and Phase 7 (Ansible role push) — the maintainer wants the
+Ansible part next.
 
 ## Phase 0 — foundation (this commit)
 
@@ -51,11 +53,16 @@ Trellis) — the maintainer wants the Ansible part next.
 
 ## Phase 4 — enforcement (deterministic)
 
-- [ ] Dry-run mode first: verdicts logged, nothing blocked
-- [ ] nftables/ipset block via CLI with TTL (auto-expiry), allowlist for your own IPs
+- [x] Dry-run mode first: verdicts logged as `{"type":"enforcement"}` actions, nothing blocked
+- [x] nftables block via CLI with TTL (auto-expiry), allowlist for your own IPs — dedicated
+  `inet birgitte` table, input-hook chain at priority -10, `blocked4`/`blocked6` timeout sets,
+  so Trellis ferm (`ip filter`) and fail2ban (iptables-nft) never clash (`src/birgitte/enforcement.py`)
 - [ ] Optional: CrowdSec bouncer integration; optional: njs `js_access` 403 for per-request inline blocking
-- [ ] Audit log of every action taken (who/what/when/why, reversible)
-- [ ] Verify: attack replay from a test IP gets blocked in dry-run then live; allowlisted IP never blocked
+- [x] Audit log of every action taken (JSON lines: ts/action/ip/mode/ttl/reason/verdict, reversible
+  via TTL + `birgitte enforce --action unblock`)
+- [x] Verify: attack replay from a test IP blocked in dry-run — integration test fake log → triage
+  → mocked LLM → enforcement dry-run (`tests/test_enforcement.py`), allowlisted IP never blocked.
+  Live-mode block on the server still pending (needs the box; dry-run is the shipping default)
 
 ## Phase 5 — alerting ("sending a trump")
 
@@ -94,6 +101,7 @@ it (`birgitte_pip_spec`, git URL until PyPI).
 - [x] Python vs Node runtime — Python 3.11+ (ONNX ecosystem, LiteLLM, systemd packaging); see AGENTS.md
 - [x] Verdict model: local on-box Mistral vs capped API — both, via `gateway.mode: local | api | hybrid`; default `local`; see docs/MODELS.md
 - [ ] Ship with heuristics-only triage, or bundle a small local model for offline mode?
-- [ ] Which enforcement first: nftables (simplest), CrowdSec (richest), or njs (closest to the request)?
+- [x] Which enforcement first: **nftables** (decided 2026-12-04) — dedicated `inet birgitte`
+  table coexists with Trellis ferm + fail2ban on Ubuntu 24.04 (iptables-nft); CrowdSec/njs later
 - [ ] Multi-site support: one agent per vhost, or one agent tailing many logs with per-site baselines?
 - [ ] Publish to PyPI/npm under `birgitte` (name is free on both) or keep GitHub-only?

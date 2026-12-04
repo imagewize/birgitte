@@ -56,11 +56,14 @@ sanitizer:
   drop_bodies: true
 
 enforcement:
-  mode: dry-run                 # dry-run | live — Phase 4 starts in dry-run
-  target: nftables              # nftables | crowdsec | njs
-  block_ttl_seconds: 3600       # auto-expiry on every block
+  mode: dry-run                 # dry-run | live — nothing blocks until the attack replay passes live
+  target: nftables              # nftables (crowdsec/njs later)
+  block_ttl_seconds: 3600       # auto-expiry on every block; reversible via `birgitte enforce --action unblock`
   allowlist_ips: []             # operator IPs — never blocked, e.g. [203.0.113.10]
-  audit_log: /var/lib/birgitte/audit.log
+  audit_log: /var/lib/birgitte/audit.log   # every action: what/when/why, JSON lines
+  # nftables backend: dedicated table, so ferm/fail2ban (ip filter) never clash
+  nft_table: birgitte
+  nft_input_priority: -10       # evaluated before ferm's INPUT chain (priority 0)
 
 alerts:
   webhook_url: https://hooks.example.invalid/CHANGEME  # Telegram/Slack/email

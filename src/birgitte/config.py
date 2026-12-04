@@ -7,6 +7,7 @@ import yaml
 REQUIRED_SECTIONS = ("watcher", "triage", "gateway", "sanitizer", "enforcement", "alerts", "agent")
 GATEWAY_MODES = ("local", "api", "hybrid")
 ENFORCEMENT_MODES = ("dry-run", "live")
+ENFORCEMENT_TARGETS = ("nftables",)
 
 
 class ConfigError(Exception):
@@ -50,4 +51,9 @@ def load_config(path) -> dict:
     en = cfg["enforcement"]
     if en.get("mode", "dry-run") not in ENFORCEMENT_MODES:
         raise ConfigError(f"enforcement.mode must be one of {ENFORCEMENT_MODES}")
+    if en.get("target", "nftables") not in ENFORCEMENT_TARGETS:
+        raise ConfigError(f"enforcement.target must be one of {ENFORCEMENT_TARGETS}")
+    ttl = en.get("block_ttl_seconds", 3600)
+    if not isinstance(ttl, int) or ttl <= 0:
+        raise ConfigError("enforcement.block_ttl_seconds must be a positive int")
     return cfg

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from birgitte import __version__
 from birgitte.config import ConfigError, load_config
+from birgitte.enforcement import Enforcer
 from birgitte.ringbuffer import RingBuffer
 from birgitte.sanitizer import load_sanitizer, sanitize_batch
 from birgitte.tailer import LogTailer, replay_file
@@ -108,6 +109,23 @@ def _cmd_judge(args) -> int:
     return 0
 
 
+def _cmd_enforce(args) -> int:
+    cfg = load_config(args.config)
+    enforcer = Enforcer(cfg["enforcement"])
+    if args.action == "list":
+        print(json.dumps(enforcer.list_blocks(), indent=2, ensure_ascii=False))
+        return 0
+    if not args.ip:
+        print("enforce: --ip is required for block/unblock", file=sys.stderr)
+        return 2
+    if args.action == "block":
+        out = enforcer.block(args.ip, reason=args.reason or "manual block")
+    else:
+        out = enforcer.unblock(args.ip, reason=args.reason or "manual unblock")
+    print(json.dumps({"type": "enforcement", **out}, indent=2, ensure_ascii=False))
+    return 0 if out.get("ok") else 1
+
+
 def _cmd_tail(args) -> int:
     cfg = load_config(args.config)
     w = cfg["watcher"]
@@ -119,6 +137,27 @@ def _cmd_tail(args) -> int:
         batch_max_lines=t.get("batch_max_lines", 50),
     )
     judge = Judge(cfg["gateway"], load_sanitizer(cfg))
+    enforcer = Enforcer(cfg["enforcement"])
+
+    def emit_action(action: dict) -> None:
+        if not action.get("ok"):
+            print(
+                json.dumps(
+                    {
+                        "type": "alert",
+                        "level": "error",
+                        "error": f"enforcement failed, fail-open: {action.get('error')}",
+                        "action": action,
+                    },
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                ),
+                flush=True,
+            )
+        line = json.dumps(
+            {"type": "enforcement", **action}, separators=(",", ":"), ensure_ascii=False
+        )
+        print(line, flush=True)
 
     def emit_batch(batch) -> None:
         if batch is None:
@@ -152,6 +191,8 @@ def _cmd_tail(args) -> int:
             ),
             flush=True,
         )
+        for action in enforcer.apply_batch(batch, verdict):
+            emit_action(action)
 
     def emit(rec: dict) -> None:
         print(json.dumps(rec, separators=(",", ":"), ensure_ascii=False), flush=True)
@@ -168,7 +209,8 @@ def _cmd_tail(args) -> int:
     print(
         f"birgitte {__version__}: tailing {len(w['log_paths'])} log(s), ring={ring.maxlen}, "
         f"triage window={engine.window_seconds}s batch_max={engine.batch_max_lines} "
-        f"threshold={engine.th['suspicion_threshold']}, Ctrl-C to stop",
+        f"threshold={engine.th['suspicion_threshold']}, "
+        f"enforcement={enforcer.mode}/{enforcer.target}, Ctrl-C to stop",
         file=sys.stderr,
     )
     try:
@@ -212,6 +254,13 @@ def main(argv: list[str] | None = None) -> int:
         "--mock", action="store_true", help="built-in mock transport, no server needed"
     )
     p_judge.set_defaults(func=_cmd_judge)
+
+    p_enforce = sub.add_parser("enforce", help="apply/reverse a block manually; audit-logged")
+    p_enforce.add_argument("--config", type=Path, required=True)
+    p_enforce.add_argument("--action", choices=["block", "unblock", "list"], required=True)
+    p_enforce.add_argument("--ip", help="source IP to block/unblock (TEST-NET in tests)")
+    p_enforce.add_argument("--reason", default="manual action")
+    p_enforce.set_defaults(func=_cmd_enforce)
 
     p_tail = sub.add_parser("tail", help="follow configured logs; emit JSON lines to stdout")
     p_tail.add_argument("--config", type=Path, required=True)

@@ -14,12 +14,12 @@ Birgitte Silverbow, Warder of the Wheel of Time.
 Pipeline: `access.log → tailer (ring buffer) → local triage → LLM verdict
 (via localhost gateway) → deterministic enforcement + alerts`.
 
-## Current state — Phases 0–3 done (2026-12-04)
+## Current state — Phases 0–4 done (2026-12-04, enforcement in dry-run)
 
-The pipeline is live end to end up to the verdict; enforcement (Phase 4) is
-next and nothing blocks yet (`enforcement.mode: dry-run`).
+The pipeline is live end to end; nothing blocks yet (`enforcement.mode:
+dry-run` — flip to `live` only after the on-server attack replay passes).
 
-`tail → parse → ring buffer → heuristic triage → suspicious batch → sanitizer → verdict → JSON on stdout`
+`tail → parse → ring buffer → heuristic triage → suspicious batch → sanitizer → verdict → nftables enforcement (dry-run) + audit log → JSON on stdout`
 
 CLI subcommands (all runnable today):
 
@@ -27,7 +27,8 @@ CLI subcommands (all runnable today):
 - `birgitte replay --log <file>` — one-shot parse, rate + ring-buffer stats
 - `birgitte score --fixture tests/fixtures/triage.labelled.jsonl` — triage PR report (currently 1.000/1.000/1.000)
 - `birgitte judge --config … --fixture tests/fixtures/verdict.sample.jsonl --mock` — verdict + token/cost report, no server needed
-- `birgitte tail --config …` — follow logs; emits record JSON, `{"type":"verdict"}`, `{"type":"alert"}` lines
+- `birgitte enforce --config … --action block|unblock|list --ip <ip>` — manual, audit-logged, TTL'd (dry-run by default)
+- `birgitte tail --config …` — follow logs; emits record JSON, `{"type":"verdict"}`, `{"type":"enforcement"}`, `{"type":"alert"}` lines
 
 Measured: ~96k lines/s replay (200k lines; ring kept 10k, dropped 190k); triage
 precision/recall 1.000 on the 27-record labelled fixture; verdict prompt ≈342
@@ -93,11 +94,13 @@ birgitte/
   until the attack-replay verification passes.
 - **Every enforcement action is audit-logged** (what/when/why, reversible)
   and covered by an allowlist for operator IPs.
-- **Tests:** 43 unit tests currently cover parser, sanitizer, features, verdict
-  schema + mode routing, tailer rotation, triage scoring/batching. Still owed
-  (Phase 6): full integration test fake-log → triage → mocked LLM → enforcement
-  dry-run, and a sustained RAM-flat load test. Failure-mode coverage so far:
-  log rotation mid-stream, gateway down (fail-open), malformed lines.
+- **Tests:** 60 unit/integration tests cover parser, sanitizer, features, verdict
+  schema + mode routing, tailer rotation, triage scoring/batching, and enforcement
+  (dry-run, nft command construction, allowlist, audit log, fail-open, plus the
+  fake-log → triage → mocked LLM → enforcement dry-run integration leg). Still
+  owed (Phase 6): live-mode nft block on a real box, and a sustained RAM-flat
+  load test. Failure-mode coverage so far: log rotation mid-stream, gateway
+  down (fail-open), nft crash/timeout (fail-open), malformed lines.
 - **Deployment:** on Trellis-managed client servers install via the standalone
   Galaxy role `imagewize.birgitte` (repo `~/code/birgitte-ansible-role`,
   consumed through the Trellis `galaxy.yml` — never vendored into the Trellis
@@ -120,12 +123,15 @@ birgitte/
   `ministral-3:3b` default) **and** capped API — both behind the same
   localhost gateway interface, selected by `gateway.mode: local | api |
   hybrid`. Default mode: `local`. See `docs/MODELS.md`.
+- **Enforcement target:** nftables, decided 2026-12-04 before Phase 4. The agent
+  manages its own `inet birgitte` table (input hook, priority -10, timeout sets
+  for TTL'd blocks) so it never clashes with Trellis ferm / fail2ban, which
+  live in `ip filter` via iptables-nft on Ubuntu 24.04. CrowdSec/njs remain
+  optional later targets.
 
 ## Open decisions (resolve in order, record the choice in the roadmap)
 
-1. First enforcement target (decide before Phase 4): nftables (simplest),
-   CrowdSec (richest), or njs (closest to the request)?
-2. Heuristics-only triage, or bundle a small ONNX model for offline mode?
+1. Heuristics-only triage, or bundle a small ONNX model for offline mode?
 3. Multi-site: one agent per vhost, or one agent tailing many logs with
    per-site baselines?
 4. Publish to PyPI as `birgitte` or keep GitHub-only?
