@@ -105,6 +105,13 @@ birgitte/
   Galaxy role `imagewize.birgitte` (repo `~/code/birgitte-ansible-role`,
   consumed through the Trellis `galaxy.yml` — never vendored into the Trellis
   repo). `systemd/install.sh` remains the non-Ansible fallback.
+- **Dev/test environment:** on this machine the test target is the Lima VM of
+  the imagewize.com site project — `cd ~/code/imagewize.com && trellis vm shell
+  imagewize.com` drops you into it, and `trellis` CLI commands (e.g.
+  `trellis provision development --tags birgitte`) run from
+  `~/code/imagewize.com/trellis` (branch `birgitte-wiring` while testing).
+  Other setups have their own dev VMs — use your own Trellis dev environment,
+  this path is machine-specific.
 - **No secrets in code, logs, or memory dumps.** Sanitizer runs before any
   outbound call; verify with tests.
 - **Style:** standard Python (ruff for lint/format), type hints throughout,
