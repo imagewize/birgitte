@@ -23,6 +23,30 @@ def test_combined_line():
     assert rec["raw"] == COMBINED
 
 
+def test_trellis_main_format_with_xff():
+    # Trellis nginx `main` log_format appends "$http_x_forwarded_for" as a
+    # fifth quoted field (roles/nginx/templates/nginx.conf.j2).
+    line = (
+        '203.0.113.10 - - [04/Dec/2026:10:15:30 +0000] "GET /wp-login.php HTTP/1.1" '
+        '404 153 "https://example.com/" "sqlmap/1.7.5" "198.51.100.23"'
+    )
+    rec = parse_line(line, source="test")
+    assert rec["ip"] == "203.0.113.10"
+    assert rec["path"] == "/wp-login.php"
+    assert rec["status"] == 404
+    assert rec["ua"] == "sqlmap/1.7.5"
+    assert rec["xff"] == "198.51.100.23"
+
+
+def test_trellis_main_format_xff_dash():
+    line = (
+        '203.0.113.10 - - [04/Dec/2026:10:15:30 +0000] "GET / HTTP/1.1" '
+        '200 1234 "-" "Mozilla/5.0" "-"'
+    )
+    rec = parse_line(line)
+    assert rec["xff"] is None
+
+
 def test_combined_dash_bytes_and_offset():
     line = '198.51.100.7 - - [04/Dec/2026:23:59:59 -0500] "GET /x HTTP/1.1" 304 - "-" "curl/8.5.0"'
     rec = parse_line(line)
