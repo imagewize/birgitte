@@ -13,7 +13,6 @@ EXAMPLE = ROOT / "config.example.yaml"
 # Documented but intentionally not read by the agent:
 INFORMATIONAL = {
     "api_key_file",  # read only by the localhost proxy; config check refuses it in local mode
-    "spend_cap_usd_monthly",  # enforced at the router, documented for operators
     "webhook_url",  # alerts.* — Phase 5, marked "NOT IMPLEMENTED YET" in the example
     "rate_limit_per_minute",
     "digest",

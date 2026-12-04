@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from birgitte.usage import CAP_ACTIONS
+
 REQUIRED_SECTIONS = ("watcher", "triage", "gateway", "sanitizer", "enforcement", "alerts", "agent")
 GATEWAY_MODES = ("local", "api", "hybrid")
 ENFORCEMENT_MODES = ("dry-run", "live")
@@ -115,6 +117,17 @@ def load_config(path) -> dict:
     for key in ("local_url", "api_url"):
         if gw.get(key) not in (None, ""):
             validate_gateway_url(gw[key], f"gateway.{key}")
+
+    if gw.get("spend_cap_action", "warn") not in CAP_ACTIONS:
+        raise ConfigError(f"gateway.spend_cap_action must be one of {CAP_ACTIONS}")
+    cap = gw.get("spend_cap_usd_monthly")
+    if cap is not None and (isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap < 0):
+        raise ConfigError("gateway.spend_cap_usd_monthly must be a non-negative number")
+    price = gw.get("api_price_per_million_tokens", 0)
+    if isinstance(price, bool) or not isinstance(price, (int, float)) or price < 0:
+        raise ConfigError("gateway.api_price_per_million_tokens must be a non-negative number")
+    if "usage_file" in gw and not (isinstance(gw["usage_file"], str) and gw["usage_file"]):
+        raise ConfigError("gateway.usage_file must be a non-empty path")
 
     w = cfg["watcher"]
     if not isinstance(w.get("log_paths"), list) or not w["log_paths"]:

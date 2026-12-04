@@ -13,6 +13,7 @@ import urllib.request
 
 from birgitte.config import validate_gateway_url
 from birgitte.sanitizer import Sanitizer, sanitize_batch
+from birgitte.usage import UsageTracker, estimate_cost, parse_usage
 
 VERDICTS = {"allow", "challenge", "block"}
 SEVERITIES = {"low", "medium", "high", "critical"}
@@ -40,6 +41,10 @@ Challenge when suspicious but ambiguous. Allow otherwise."""
 
 class GatewayError(Exception):
     """The localhost gateway could not be reached or returned garbage."""
+
+
+class SpendCapError(GatewayError):
+    """Estimated monthly spend passed the cap and gateway.spend_cap_action is fail-open."""
 
 
 class VerdictError(Exception):
@@ -124,6 +129,10 @@ class VerdictClient:
         self.transport = transport
 
     def complete(self, messages: list[dict]) -> str:
+        return self.complete_with_usage(messages)[0]
+
+    def complete_with_usage(self, messages: list[dict]) -> tuple[str, dict | None]:
+        """Return (content, usage); usage is None when the response carries none."""
         payload = {
             "model": self.model,
             "messages": messages,
@@ -137,9 +146,10 @@ class VerdictClient:
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
             raise GatewayError(f"gateway {self.url}: {exc}") from exc
         try:
-            return resp["choices"][0]["message"]["content"]
+            content = resp["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
             raise GatewayError(f"gateway {self.url}: unexpected response shape: {exc}") from exc
+        return content, parse_usage(resp)
 
 
 def mock_transport(url, payload, timeout):
@@ -183,13 +193,27 @@ def mock_transport(url, payload, timeout):
             "reason": "no attack pattern in batch",
             "suggested_rule": None,
         }
-    return {"choices": [{"message": {"content": json.dumps(content)}}]}
+    text = json.dumps(content)
+    prompt_tokens = len(user) // 4
+    return {
+        "choices": [{"message": {"content": text}}],
+        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": len(text) // 4},
+    }
 
 
 class Judge:
     """Routes batches to the verdict model per gateway.mode: local | api | hybrid."""
 
-    def __init__(self, gateway_cfg: dict, sanitizer: Sanitizer, transport=None):
+    def __init__(
+        self,
+        gateway_cfg: dict,
+        sanitizer: Sanitizer,
+        transport=None,
+        usage: UsageTracker | None = None,
+    ):
+        self.usage = usage
+        self.last_usage: dict | None = None
+        self.price = float(gateway_cfg.get("api_price_per_million_tokens", 0.0) or 0.0)
         self.mode = gateway_cfg.get("mode", "local")
         self.sanitizer = sanitizer
         self.max_prompt_records = gateway_cfg.get("max_prompt_records", 50)
@@ -212,17 +236,47 @@ class Judge:
             else None
         )
 
+    def _call(self, client, billable: bool, messages: list[dict], acc: dict) -> str:
+        """One model call: count it (even if the verdict later fails to parse)."""
+        if billable and self.usage is not None and self.usage.blocks_api():
+            raise SpendCapError("monthly spend cap reached (spend_cap_action: fail-open)")
+        text, usage = client.complete_with_usage(messages)
+        acc["calls"] += 1
+        if usage is None:
+            acc["unknown_usage_calls"] += 1
+        else:
+            acc["prompt_tokens"] += usage["prompt_tokens"]
+            acc["completion_tokens"] += usage["completion_tokens"]
+        if billable:
+            acc["est_cost_usd"] += estimate_cost(usage, self.price)
+        if self.usage is not None:
+            self.usage.record(usage, billable)
+        return text
+
     def judge_batch(self, batch) -> dict:
+        acc = {
+            "calls": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "unknown_usage_calls": 0,
+            "est_cost_usd": 0.0,
+        }
+        self.last_usage = acc  # also populated when the batch raises
+        verdict = self._judge(batch, acc)
+        verdict["usage"] = {**acc, "est_cost_usd": round(acc["est_cost_usd"], 8)}
+        return verdict
+
+    def _judge(self, batch, acc: dict) -> dict:
         records = sanitize_batch(batch.records, self.sanitizer, self.max_prompt_records)
         messages = build_verdict_prompt(records)
         if self.mode == "api":
-            return parse_verdict(self._api.complete(messages))
+            return parse_verdict(self._call(self._api, True, messages, acc))
         try:
-            verdict = parse_verdict(self._local.complete(messages))
+            verdict = parse_verdict(self._call(self._local, False, messages, acc))
         except (GatewayError, VerdictError) as exc:
             if self.mode == "local":
                 raise  # caller fails open + alerts
-            verdict = parse_verdict(self._api.complete(messages))
+            verdict = parse_verdict(self._call(self._api, True, messages, acc))
             verdict["escalated_to_api"] = True
             verdict["local_error"] = str(exc)
             return verdict
@@ -231,7 +285,10 @@ class Judge:
             and verdict["verdict"] == "challenge"
             and verdict["confidence"] < 0.8
         ):
-            escalated = parse_verdict(self._api.complete(messages))
+            try:
+                escalated = parse_verdict(self._call(self._api, True, messages, acc))
+            except SpendCapError:
+                return verdict  # cap reached: keep the local verdict
             escalated["escalated_to_api"] = True
             return escalated
         return verdict
