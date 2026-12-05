@@ -15,6 +15,8 @@ are returned as {"ok": False} and logged by the caller (fail-open).
 
 import json
 import logging
+import os
+import shlex
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -206,14 +208,23 @@ class EmailNotifier:
         msg.set_content(body)
         return msg.as_string()
 
+    def _argv(self) -> list[str]:
+        """Command line for the sendmail pipe. `sendmail_path` may carry its own
+        arguments (mailpit's `/opt/mailpit/mailpit sendmail`), so it is split
+        shell-style. `-oi` (don't treat a lone "." as end of input) is a
+        sendmail/postfix/msmtp flag; mailpit's sendmail subcommand rejects it."""
+        cmd = shlex.split(self.sendmail_path)
+        flags = ["-t"] if os.path.basename(cmd[0]) == "mailpit" else ["-t", "-oi"]
+        return cmd + flags
+
     def send(self, subject: str, body: str) -> dict:
         """Pipe one message to the local sendmail. Returns a result dict; never raises."""
         if not self.enabled:
             return {"ok": True, "skipped": "email disabled"}
         message = self.build_message(subject, body)
         try:
-            proc = self._runner([self.sendmail_path, "-t", "-oi"], message)
-        except (subprocess.TimeoutExpired, OSError) as exc:
+            proc = self._runner(self._argv(), message)
+        except (subprocess.TimeoutExpired, OSError, ValueError, IndexError) as exc:
             return {"ok": False, "error": f"sendmail: {exc}"}
         if proc.returncode != 0:
             err = (proc.stderr or "").strip()
