@@ -423,3 +423,63 @@ def test_unblock_permission_error_is_not_ok(tmp_path):
     enf = make_enforcer(tmp_path, runner=runner, mode="live")
     action = enf.unblock(ATTACK_IP)
     assert action["ok"] is False and "not permitted" in action["error"]
+
+
+def test_merge_reasons_keeps_latest_counter_and_dedups_flags():
+    from birgitte.enforcement import merge_reasons
+
+    got = merge_reasons(
+        [
+            "ip_rate=158",
+            "error_mix=155/158",
+            "critical_path:env-file",
+            "ip_rate=159",
+            "error_mix=156/159",
+            "critical_path:env-file",
+            "path:php-probe",
+            "ip_rate=160",
+        ]
+    )
+    assert got == ["ip_rate=160", "error_mix=156/159", "critical_path:env-file", "path:php-probe"]
+
+
+def test_apply_batch_audit_reasons_do_not_grow_per_request(tmp_path):
+    enf = make_enforcer(tmp_path, runner=FakeRunner())
+    records = [
+        {**_rec(ATTACK_IP, 2.0), "triage_reasons": [f"ip_rate={n}", f"error_mix={n - 1}/{n}"]}
+        for n in range(150, 250)
+    ]
+    verdict = {
+        "verdict": "block",
+        "reason": "sweep",
+        "confidence": 0.95,
+        "offenders": [_h(ATTACK_IP)],
+    }
+    batch = Batch(opened_at=0.0, records=records)
+    (action,) = enf.apply_batch(batch, verdict, hash_ip=_h)
+    assert action["ip_reasons"] == ["ip_rate=249", "error_mix=248/249"]
+
+
+def test_is_blocked_after_dry_run_block_until_ttl(tmp_path):
+    enf = make_enforcer(tmp_path, runner=FakeRunner())
+    assert not enf.is_blocked(ATTACK_IP)
+    enf.block(ATTACK_IP, reason="scanner")
+    assert enf.is_blocked(ATTACK_IP)
+    assert not enf.is_blocked(GOOD_IP)
+    import time
+
+    assert not enf.is_blocked(ATTACK_IP, now=time.monotonic() + enf.ttl + 1)
+    assert ATTACK_IP not in enf._blocked  # expired entries are dropped
+
+
+def test_unblock_clears_blocked_state(tmp_path):
+    enf = make_enforcer(tmp_path, runner=FakeRunner())
+    enf.block(ATTACK_IP, reason="scanner")
+    enf.unblock(ATTACK_IP)
+    assert not enf.is_blocked(ATTACK_IP)
+
+
+def test_allowlisted_ip_is_never_tracked_as_blocked(tmp_path):
+    enf = make_enforcer(tmp_path, runner=FakeRunner(), allowlist_ips=[ATTACK_IP])
+    enf.block(ATTACK_IP, reason="scanner")
+    assert not enf.is_blocked(ATTACK_IP)
