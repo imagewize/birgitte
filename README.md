@@ -78,7 +78,11 @@ production Trellis server (2026-12-04): real scanner requests produced a
 the key) and a dry-run enforcement entry in the audit log. Enforcement
 (nftables, dedicated `inet birgitte` table) is in **dry-run** there and stays
 so until a soak period on normal traffic shows no false positives; then it
-flips to `live`. The Ansible role is
+flips to `live`. Releases since that verification: **0.4.0** scopes blocks to
+web ports 80/443 only (`enforcement.block_ports`, so a block never cuts SSH),
+**0.5.0** adds `triage.ignore_mild_paths`, and **0.5.2** deduplicates audit-log
+`ip_reasons` and stops re-judging IPs that are already blocked — see
+[CHANGELOG.md](CHANGELOG.md). The Ansible role is
 [`imagewize/birgitte-ansible-role`](https://github.com/imagewize/birgitte-ansible-role),
 installed from its git tag. Next: live enforcement, then Phase 5 (alerting) and
 Phase 6 (hardening and load tests). See [docs/ROADMAP.md](docs/ROADMAP.md) and
