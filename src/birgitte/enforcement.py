@@ -13,6 +13,7 @@ two never clobber each other; fail2ban's iptables-nft rules live there too.
 import ipaddress
 import json
 import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -112,6 +113,22 @@ def _run_nft(args: list[str], stdin: str | None = None, timeout: float = 10.0):
     )
 
 
+def merge_reasons(reasons: list[str]) -> list[str]:
+    """Collapse per-request triage reasons into one entry per signal.
+
+    Counter-style reasons (`ip_rate=158`, `error_mix=155/158`, `repeat_path=3`,
+    `ua_entropy=5.08`) are re-emitted on every request of a sweep, so exact-string
+    dedup left one entry per request (hundreds per audit line). Keep the first
+    position of each signal but its latest value; flag-style reasons
+    (`critical_path:env-file`, `path:php-probe`) still dedup by exact string.
+    """
+    merged: dict[str, str] = {}
+    for r in reasons:
+        key = r.split("=", 1)[0] if "=" in r else r
+        merged[key] = r  # re-assigning keeps first-seen order, latest value
+    return list(merged.values())
+
+
 class Enforcer:
     """Applies verdicts deterministically. Never raises on backend failure —
     fail-open: the action is returned with ok=False and the caller alerts."""
@@ -128,6 +145,7 @@ class Enforcer:
         self.fallback_min_score = float(enforcement_cfg.get("fallback_min_ip_score", 1.5))
         ports = enforcement_cfg.get("block_ports", list(DEFAULT_BLOCK_PORTS))
         self.block_ports = [int(p) for p in (ports or [])]
+        self._blocked: dict[str, float] = {}  # ip -> monotonic expiry
         self.protect_private = bool(enforcement_cfg.get("protect_private_ranges", True))
         self.allowlist = [
             ipaddress.ip_network(c, strict=False)
@@ -146,6 +164,21 @@ class Enforcer:
         except ValueError:
             return False
         return any(addr in net for net in self.allowlist)
+
+    def is_blocked(self, ip: str, now: float | None = None) -> bool:
+        """True while a block for `ip` is in force (live) or would be (dry-run).
+
+        Lets the tail loop stop feeding an already-judged IP into new batches:
+        in dry-run nothing is dropped, so a sweeping scanner otherwise earns a
+        fresh verdict call every window for as long as it keeps probing.
+        """
+        expiry = self._blocked.get(ip)
+        if expiry is None:
+            return False
+        if (time.monotonic() if now is None else now) >= expiry:
+            del self._blocked[ip]
+            return False
+        return True
 
     def _set_for(self, ip: str) -> str:
         addr = ipaddress.ip_address(ip)  # raises ValueError on garbage
@@ -208,6 +241,7 @@ class Enforcer:
             return self._audit({**base, "ok": True, "skipped": "protected_range"})
         if self.mode == "dry-run":
             cmd = self._command(action, ip)
+            self._track(action, ip)
             return self._audit({**base, "ok": True, "dry_run": True, "would_run": cmd})
         err = self._ensure_ruleset()
         if err:
@@ -218,9 +252,16 @@ class Enforcer:
             if proc.returncode != 0 and not (action == "unblock" and _is_missing_element(proc)):
                 err = proc.stderr.strip() or "nft error"
                 return self._audit({**base, "ok": False, "error": err, "command": cmd})
+            self._track(action, ip)
             return self._audit({**base, "ok": True, "command": cmd})
         except (subprocess.TimeoutExpired, OSError) as exc:
             return self._audit({**base, "ok": False, "error": str(exc), "command": cmd})
+
+    def _track(self, action: str, ip: str) -> None:
+        if action == "block":
+            self._blocked[ip] = time.monotonic() + self.ttl
+        else:
+            self._blocked.pop(ip, None)
 
     def _command(self, action: str, ip: str) -> list[str]:
         nft_set = self._set_for(ip)
@@ -286,9 +327,7 @@ class Enforcer:
             ip = rec.get("ip", "")
             info = per_ip.setdefault(ip, {"score": 0.0, "reasons": []})
             info["score"] = max(info["score"], rec.get("triage_score", 0.0))
-            for r in rec.get("triage_reasons", []):
-                if r not in info["reasons"]:
-                    info["reasons"].append(r)
+            info["reasons"].extend(rec.get("triage_reasons", []))
 
         named = set(verdict.get("offenders") or [])
         if named and hash_ip is not None:
@@ -314,7 +353,7 @@ class Enforcer:
                 extra={
                     "attribution": attribution,
                     "ip_score": round(per_ip[ip]["score"], 3),
-                    "ip_reasons": per_ip[ip]["reasons"],
+                    "ip_reasons": merge_reasons(per_ip[ip]["reasons"]),
                     "batch_ips": len(per_ip),
                     "batch_ips_spared": len(per_ip) - len(selected),
                 },

@@ -256,6 +256,8 @@ def _cmd_tail(args) -> int:
 
     def emit(rec: dict) -> None:
         print(json.dumps(rec, separators=(",", ":"), ensure_ascii=False), flush=True)
+        if enforcer.is_blocked(rec.get("ip", "")):
+            return  # already judged and blocked (or would be, in dry-run): no new verdict call
         emit_batch(engine.process(rec))
 
     tailer = LogTailer(

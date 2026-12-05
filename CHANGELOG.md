@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.2 — 2026-12-05
+
+### Fixed
+
+- Audit-log `ip_reasons` no longer grows by one entry per request. Counter
+  reasons (`ip_rate=N`, `error_mix=E/N`, `repeat_path=N`, `ua_entropy=X`) were
+  deduplicated by exact string, so a 500-request sweep wrote ~250 entries (several
+  KB) into a single audit line. They are now merged per signal, keeping the
+  latest value; flag reasons (`critical_path:*`, `path:*`) are unchanged.
+- An IP that already has a block in force (live) or would have one (dry-run) no
+  longer feeds new triage batches, so it stops earning a fresh verdict call every
+  window. In dry-run nothing is dropped, so a scanner kept probing and was
+  re-judged up to 10 times in about 70 seconds. The state is in memory and expires
+  with `block_ttl_seconds`; allowlisted, protected-range and failed blocks are not
+  tracked, and `birgitte enforce --action unblock` clears it. A restart resets it.
+
 ## 0.5.1 — 2026-12-05
 
 ### Fixed
