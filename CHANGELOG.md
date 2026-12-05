@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.4 — 2026-12-05
+
+### Fixed
+
+- `alerts.email.sendmail_path` may now carry arguments. It was run as a single
+  executable path, so mailpit's documented dev setting
+  (`/opt/mailpit/mailpit sendmail`) failed with `No such file or directory`
+  and no alert mail was delivered. The value is split shell-style (quote paths
+  containing spaces). For a `mailpit` executable, `-oi` is no longer appended
+  because mailpit's sendmail subcommand rejects it; other commands still get
+  `-t -oi`. An unparsable value fails open like any other send error.
+
 ## 0.5.3 — 2026-12-05
 
 ### Added

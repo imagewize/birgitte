@@ -132,6 +132,28 @@ def test_rate_limiter_window():
 # --- sending ------------------------------------------------------------------
 
 
+def test_sendmail_path_with_arguments_is_split():
+    runner = FakeRunner()
+    n = make_notifier(runner=runner, **{"email.sendmail_path": "/opt/mailpit/mailpit sendmail"})
+    assert n.send("s", "b") == {"ok": True}
+    ((argv, _),) = runner.calls
+    assert argv == ["/opt/mailpit/mailpit", "sendmail", "-t"]
+
+
+def test_sendmail_path_with_quoted_spaces():
+    runner = FakeRunner()
+    n = make_notifier(runner=runner, **{"email.sendmail_path": '"/opt/my dir/sendmail"'})
+    n.send("s", "b")
+    ((argv, _),) = runner.calls
+    assert argv == ["/opt/my dir/sendmail", "-t", "-oi"]
+
+
+def test_unbalanced_quote_in_sendmail_path_fails_open():
+    n = make_notifier(**{"email.sendmail_path": '"/opt/broken'})
+    result = n.send("s", "b")
+    assert result["ok"] is False
+
+
 def test_send_pipes_full_message_to_sendmail():
     runner = FakeRunner()
     n = make_notifier(runner=runner)
