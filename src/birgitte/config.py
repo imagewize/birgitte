@@ -53,6 +53,43 @@ def validate_gateway_url(url, name: str = "gateway url") -> None:
 
 
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+ALERT_SEVERITIES = ("low", "medium", "high", "critical")
+DIGEST_MODES = ("off", "daily", "weekly")
+
+
+def _validate_alerts(cfg: dict) -> None:
+    """alerts.* — the email notifier (Phase 5). The webhook notifier is not
+    implemented yet; webhook_url is accepted but unread."""
+    al = cfg.get("alerts") or {}
+    rl = al.get("rate_limit_per_minute", 10)
+    if isinstance(rl, bool) or not isinstance(rl, int) or rl <= 0:
+        raise ConfigError("alerts.rate_limit_per_minute must be a positive int")
+    digest = str(al.get("digest", "off")).lower()
+    if digest not in DIGEST_MODES:
+        raise ConfigError(f"alerts.digest must be one of {DIGEST_MODES}, got {al.get('digest')!r}")
+    em = al.get("email") or {}
+    if not isinstance(em, dict):
+        raise ConfigError("alerts.email must be a mapping")
+    if "enabled" in em and not isinstance(em["enabled"], bool):
+        raise ConfigError("alerts.email.enabled must be true or false")
+    for key in ("sendmail_path", "subject_prefix"):
+        if key in em and not (isinstance(em[key], str) and em[key].strip()):
+            raise ConfigError(f"alerts.email.{key} must be a non-empty string")
+    ms = str(em.get("min_severity", "high")).lower()
+    if ms not in ALERT_SEVERITIES:
+        raise ConfigError(
+            f"alerts.email.min_severity must be one of {ALERT_SEVERITIES}, "
+            f"got {em.get('min_severity')!r}"
+        )
+    if em.get("enabled"):
+        to = em.get("to")
+        if not isinstance(to, str) or "@" not in to:
+            raise ConfigError(
+                "alerts.email.enabled requires alerts.email.to, an operator address "
+                "(local part@host, e.g. root@localhost)"
+            )
+        if "@" not in str(em.get("from", "birgitte@localhost")):
+            raise ConfigError("alerts.email.from must be an address (local part@host)")
 
 
 def _validate_privacy(cfg: dict, gateway_mode: str) -> None:
@@ -160,6 +197,7 @@ def load_config(path) -> dict:
         raise ConfigError("enforcement.block_ports must be a list of ports 1-65535 (empty = all ports)")
     _validate_privacy(cfg, mode)
     _validate_agent(cfg)
+    _validate_alerts(cfg)
     for key in ("min_confidence", "fallback_min_ip_score"):
         v = en.get(key)
         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0):

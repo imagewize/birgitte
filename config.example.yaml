@@ -82,12 +82,23 @@ enforcement:
   nft_table: birgitte
   nft_input_priority: -10       # evaluated before ferm's INPUT chain (priority 0)
 
-# NOT IMPLEMENTED YET (Phase 5): nothing reads these keys; alerts are JSON lines
-# on stdout until the webhook notifier lands.
+# Phase 5 alerting. The webhook notifier is not implemented yet — until it
+# lands, alerts stay JSON lines on stdout. Email works today through the
+# server's own MTA: the message is piped to a sendmail-compatible binary
+# (/usr/sbin/sendmail — postfix, the msmtp-mta package Trellis installs, or
+# mailpit sendmail on dev boxes), so no external service, key, or account
+# is needed.
 alerts:
-  webhook_url: https://hooks.example.invalid/CHANGEME  # Telegram/Slack/email
-  rate_limit_per_minute: 10     # no alert storms
-  digest: daily                 # off | daily | weekly
+  webhook_url: https://hooks.example.invalid/CHANGEME  # NOT IMPLEMENTED YET (webhook notifier)
+  rate_limit_per_minute: 10     # caps emailed alerts (sliding window) — no alert storms
+  digest: daily                 # off | daily | weekly — emailed digest of traffic + incidents (needs email.enabled)
+  email:
+    enabled: true               # requires a local MTA for delivery; failures only log a warning (fail-open)
+    to: root@localhost          # operator address — on Trellis servers set this to mail_admin
+    from: birgitte@localhost    # msmtp setups need allow_from_override (Trellis default) for this to stick
+    sendmail_path: /usr/sbin/sendmail  # message piped here as `sendmail -t -oi`; dev/mailpit: /opt/mailpit/mailpit sendmail
+    min_severity: high          # low | medium | high | critical — lower severities are not emailed
+    subject_prefix: "[birgitte]"
 
 agent:
   # Fail-open is not a switch: birgitte is never in the request path, so a crash
