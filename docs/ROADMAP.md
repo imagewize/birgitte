@@ -81,9 +81,12 @@ Ansible part next.
 - [x] Daily/weekly digest of traffic pattern + incidents by email (`alerts.digest: off|daily|weekly`, needs
   `email.enabled`): requests/ring/triage counters, verdict-model usage, incident counts by severity with the
   high/critical events listed; sent when the interval passes in the tail loop.
-- [ ] Verify: webhook fires on seeded anomaly; email lands in a real mailbox on the dev VM (mailpit on dev,
-  msmtp/Brevo relay on prod) on a seeded anomaly — unit + integration tests cover the pipe, severity gate, rate
-  limit and digest render (205 tests); the live mailbox check on the server is still pending
+- [x] Verify (email, dev): seeded sqlmap-style lines into a dev-VM `access.log`; the alert email landed in mailpit
+  (2026-12-05, birgitte 0.5.4 + role v1.5.1, `alerts.email.sendmail_path` = `<mailpit>/mailpit sendmail`). The check
+  found that `sendmail_path` could not carry arguments and that mailpit rejects `-oi`; fixed in 0.5.4 and covered by
+  `tests/test_notify_sendmail_exec.py` (real subprocess against stub sendmail binaries; 213 tests)
+- [ ] Verify (email, prod): an alert reaches `mail_admin` through the msmtp/Brevo relay on a real server
+- [ ] Verify (webhook): fires on a seeded anomaly — blocked on the webhook notifier above
 
 ## Phase 6 — hardening & tests
 
