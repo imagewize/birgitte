@@ -72,9 +72,18 @@ Ansible part next.
 ## Phase 5 — alerting ("sending a trump")
 
 - [ ] Webhook notifier: Telegram/Slack, severity-graded, rate-limited (no alert storms)
-- [ ] Email notifier via the server's own MTA (postfix `sendmail`/`mail`, no external service, key, or account needed): plain-text alert and digest to the operator address, same severity grading and rate limits as the webhook
-- [ ] Daily/weekly digest of traffic pattern + incidents (webhook and/or email)
-- [ ] Verify: webhook fires on seeded anomaly, email lands in a local mailbox on seeded anomaly, digest renders
+- [x] Email notifier via the server's own MTA (`alerts.email.*`, `src/birgitte/notify.py`): the message is piped to a
+  sendmail-compatible binary (`alerts.email.sendmail_path`, default `/usr/sbin/sendmail` — postfix, Trellis's
+  msmtp-mta, or mailpit `sendmail` on dev boxes), so no external service, key, or account is needed. Plain-text
+  alerts to `alerts.email.to`, severity-graded (`alerts.email.min_severity`, default `high`) and rate-limited
+  (`alerts.rate_limit_per_minute`, sliding window) — no alert storms. Send failures only log a warning (fail-open).
+  On Trellis the role defaults `to` to `mail_admin` and relies on the msmtp role's `/usr/sbin/sendmail`.
+- [x] Daily/weekly digest of traffic pattern + incidents by email (`alerts.digest: off|daily|weekly`, needs
+  `email.enabled`): requests/ring/triage counters, verdict-model usage, incident counts by severity with the
+  high/critical events listed; sent when the interval passes in the tail loop.
+- [ ] Verify: webhook fires on seeded anomaly; email lands in a real mailbox on the dev VM (mailpit on dev,
+  msmtp/Brevo relay on prod) on a seeded anomaly — unit + integration tests cover the pipe, severity gate, rate
+  limit and digest render (205 tests); the live mailbox check on the server is still pending
 
 ## Phase 6 — hardening & tests
 

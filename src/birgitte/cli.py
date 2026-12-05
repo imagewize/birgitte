@@ -10,6 +10,7 @@ from pathlib import Path
 from birgitte import __version__
 from birgitte.config import ConfigError, load_config
 from birgitte.enforcement import Enforcer
+from birgitte.notify import EmailNotifier
 from birgitte.ringbuffer import RingBuffer
 from birgitte.sanitizer import load_sanitizer, sanitize_batch
 from birgitte.tailer import LogTailer, replay_file
@@ -239,6 +240,7 @@ def _cmd_tail(args) -> int:
     tracker = UsageTracker.from_config(cfg["gateway"])
     judge = Judge(cfg["gateway"], load_sanitizer(cfg), usage=tracker)
     enforcer = Enforcer(cfg["enforcement"])
+    notifier = EmailNotifier(cfg.get("alerts") or {})
     summary_day = [None]
 
     def usage_summary() -> None:
@@ -250,9 +252,48 @@ def _cmd_tail(args) -> int:
 
     usage_summary()
 
+    def emit_event(obj: dict) -> None:
+        """Emit a pipeline event (verdict/enforcement/alert) to stdout and email
+        it when it clears the severity gate and rate limit. Alerting must never
+        break the tail loop, so every failure is only logged (fail-open)."""
+        _emit_json(obj)
+        if obj.get("type") not in ("alert", "verdict", "enforcement"):
+            return
+        try:
+            result = notifier.notify(obj)
+        except Exception:  # noqa: BLE001 - fail-open boundary
+            log.exception("notify: unexpected error, alert not emailed")
+            return
+        if result and not result.get("ok"):
+            log.warning("notify: email alert failed: %s", result.get("error"))
+
+    def stats_snapshot() -> dict:
+        """Traffic + incident counters for the digest (read from the live objects)."""
+        u = tracker.summary()
+        return {
+            "requests_emitted": tailer.emitted,
+            "parse_errors": tailer.parse_errors,
+            "ring_kept": len(ring),
+            "ring_dropped": ring.dropped,
+            "triage": dict(engine.stats),
+            "llm_today": u["today"],
+            "llm_month": u["month"],
+        }
+
+    def maybe_digest() -> None:
+        """Send the daily/weekly digest when its interval has passed."""
+        try:
+            result = notifier.maybe_digest(stats_snapshot())
+        except Exception:  # noqa: BLE001 - fail-open boundary
+            log.exception("notify: digest failed")
+            return
+        if result and not result.get("ok"):
+            log.warning("notify: digest email failed: %s", result.get("error"))
+
     def emit_batch(batch) -> None:
-        handle_batch(batch, judge, enforcer, _emit_json)
+        handle_batch(batch, judge, enforcer, emit_event)
         usage_summary()
+        maybe_digest()
 
     def emit(rec: dict) -> None:
         print(json.dumps(rec, separators=(",", ":"), ensure_ascii=False), flush=True)
@@ -270,7 +311,7 @@ def _cmd_tail(args) -> int:
     )
     log.info(
         "birgitte %s: tailing %d log(s), ring=%d, triage window=%ss batch_max=%d "
-        "threshold=%s, enforcement=%s/%s, Ctrl-C to stop",
+        "threshold=%s, enforcement=%s/%s, email_alerts=%s digest=%s, Ctrl-C to stop",
         __version__,
         len(w["log_paths"]),
         ring.maxlen,
@@ -279,6 +320,8 @@ def _cmd_tail(args) -> int:
         engine.th["suspicion_threshold"],
         enforcer.mode,
         enforcer.target,
+        notifier.enabled,
+        notifier.digest_mode,
     )
     try:
         tailer.run()
