@@ -8,8 +8,6 @@ test_notify.py swaps the runner for a fake; these tests go through the real
 import stat
 import sys
 
-import pytest
-
 from birgitte.notify import EmailNotifier
 
 

@@ -28,6 +28,10 @@ sliding window are piped as plain-text mail to `alerts.email.sendmail_path -t -o
 to the operator address, on Trellis `mail_admin`). `alerts.digest: daily|weekly`
 emails a traffic + incidents digest. Send failures only log a warning (fail-open).
 
+Phase 5 webhook (0.6.0): `alerts.webhook.enabled` posts the same gated events to
+Slack/Telegram/generic JSON via `alerts.webhook_url` (a secret — never log it or
+put it in an error; https only, no redirects). Same rate limit, counted per channel.
+
 CLI subcommands (all runnable today):
 
 - `birgitte check --config config.example.yaml` — validate config

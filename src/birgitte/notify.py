@@ -6,6 +6,11 @@ installs (relaying via the project's SMTP settings), and mailpit's sendmail
 mode on dev boxes — all accept `-t -oi` with the full message on stdin.
 Plain text only; no key, account, or third-party API is involved.
 
+A webhook notifier (`WebhookNotifier`, `alerts.webhook*`) posts the same
+severity-gated, rate-limited events to Slack, Telegram or a generic JSON
+endpoint. Its URL is a secret (a Telegram bot token lives in the path), so it is
+never logged or put in an error message.
+
 Alerts are severity-graded (only >= alerts.email.min_severity is emailed) and
 rate-limited (alerts.rate_limit_per_minute, sliding window) so a scanner sweep
 cannot flood the operator's mailbox. A daily/weekly digest (alerts.digest)
@@ -19,6 +24,9 @@ import os
 import shlex
 import subprocess
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import format_datetime
@@ -28,6 +36,8 @@ log = logging.getLogger("birgitte")
 SEVERITY_ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 DIGEST_INTERVALS = {"off": 0, "daily": 86400, "weekly": 604800}
 DEFAULT_SENDMAIL = "/usr/sbin/sendmail"
+WEBHOOK_KINDS = ("slack", "telegram", "generic")
+WEBHOOK_TIMEOUT_S = 10.0
 NOTIFY_EVENT_TYPES = ("alert", "verdict", "enforcement")
 MAX_DIGEST_NOTABLE = 50
 
@@ -264,3 +274,95 @@ class EmailNotifier:
         self.digest = DigestBuffer(self.clock)
         self._next_digest = now + DIGEST_INTERVALS[self.digest_mode]
         return result
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A webhook must answer directly; following a redirect could send the
+    payload (or a bot token) somewhere else."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_WEBHOOK_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _post_json(url: str, payload: dict, timeout: float):
+    """POST JSON; returns the HTTP status. Raises URLError/HTTPError/OSError."""
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    with _WEBHOOK_OPENER.open(req, timeout=timeout) as resp:
+        return resp.status
+
+
+def webhook_url_ok(url: str) -> bool:
+    """https only; plain http is allowed just for a loopback receiver."""
+    parts = urllib.parse.urlsplit(url)
+    if not parts.hostname:
+        return False
+    if parts.scheme == "https":
+        return True
+    return parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
+
+
+class WebhookNotifier:
+    """Posts severity-gated, rate-limited alerts to a chat/webhook endpoint.
+    Never raises; the URL is never logged or returned in an error."""
+
+    def __init__(self, alerts_cfg: dict, poster=None, clock=time.time):
+        alerts_cfg = alerts_cfg or {}
+        hook = alerts_cfg.get("webhook") or {}
+        self.url = str(alerts_cfg.get("webhook_url") or "").strip()
+        self.enabled = bool(hook.get("enabled", False)) and bool(self.url)
+        self.kind = str(hook.get("kind", "generic")).lower()
+        if self.kind not in WEBHOOK_KINDS:
+            self.kind = "generic"
+        self.chat_id = str(hook.get("chat_id", "")).strip()
+        self.timeout_s = float(hook.get("timeout_s", WEBHOOK_TIMEOUT_S))
+        sev = str(hook.get("min_severity", "high")).lower()
+        self.min_severity = sev if sev in SEVERITY_ORDER else "high"
+        self.rate_limiter = RateLimiter(alerts_cfg.get("rate_limit_per_minute", 10), clock)
+        self.clock = clock
+        self._poster = poster or _post_json
+
+    def build_payload(self, severity: str, event: dict) -> dict:
+        text = f"[birgitte] {severity.upper()}: {summarize(event)}"
+        if self.kind == "slack":
+            return {"text": text}
+        if self.kind == "telegram":
+            return {"chat_id": self.chat_id, "text": text, "disable_web_page_preview": True}
+        return {
+            "source": "birgitte",
+            "severity": severity,
+            "summary": summarize(event),
+            "ts": _utc(self.clock()),
+            "event": event,
+        }
+
+    def send(self, payload: dict) -> dict:
+        try:
+            status = self._poster(self.url, payload, self.timeout_s)
+        except urllib.error.HTTPError as exc:
+            return {"ok": False, "error": f"webhook: HTTP {exc.code}"}
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            reason = getattr(exc, "reason", exc)
+            return {"ok": False, "error": f"webhook: {type(exc).__name__}: {reason}"}
+        if not 200 <= int(status) < 300:
+            return {"ok": False, "error": f"webhook: HTTP {status}"}
+        return {"ok": True}
+
+    def notify(self, event: dict) -> dict | None:
+        """Send one event if it clears the severity gate and the rate limit.
+        Returns the result, or None when nothing was sent."""
+        if not self.enabled:
+            return None
+        severity = severity_of(event)
+        if SEVERITY_ORDER.get(severity, 0) < SEVERITY_ORDER.get(self.min_severity, 2):
+            return None
+        if not self.rate_limiter.allow():
+            log.info("notify: webhook rate-limited: %s", summarize(event))
+            return {"ok": True, "skipped": "rate_limited"}
+        return self.send(self.build_payload(severity, event))
