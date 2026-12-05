@@ -87,7 +87,7 @@ Ansible part next.
   found that `sendmail_path` could not carry arguments and that mailpit rejects `-oi`; fixed in 0.5.4 and covered by
   `tests/test_notify_sendmail_exec.py` (real subprocess against stub sendmail binaries; 213 tests)
 - [ ] Verify (email, prod): an alert reaches `mail_admin` through the msmtp/Brevo relay on a real server
-- [ ] Verify (webhook): fires on a seeded anomaly against a real Slack/Telegram endpoint (unit + local-HTTP-server tests pass; no live endpoint tried yet)
+- [x] Webhook: shipped (0.6.0, role v1.6.0) but deliberately unused — alerting stays email-only (prod via msmtp/Brevo to `mail_admin`, dev via mailpit). No Slack/Telegram account, and WhatsApp has no free reliable path. Unit + local-HTTP-server tests cover it; no live endpoint tried. A free push channel (ntfy) would be a small `kind` if wanted later
 
 ## Phase 6 — hardening & tests
 
