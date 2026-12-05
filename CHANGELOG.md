@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.3 — 2026-12-05
+
+### Added
+
+- Phase 5 email alerting (`alerts.email.*`, new `src/birgitte/notify.py`):
+  verdict/enforcement/alert events that clear `alerts.email.min_severity`
+  (default `high`) and the `alerts.rate_limit_per_minute` sliding window are
+  emailed as plain text to `alerts.email.to`. The message is piped to
+  `alerts.email.sendmail_path -t -oi` (default `/usr/sbin/sendmail`), so it
+  works with postfix, Trellis's msmtp-mta (relay via the project's SMTP
+  settings), or mailpit's `sendmail` on dev boxes — no external service, key,
+  or account. `alerts.digest: off|daily|weekly` emails a digest of traffic
+  (requests, ring buffer, triage counters, verdict-model usage) and incidents
+  (counts by severity, high/critical events listed) when the interval passes.
+  Send failures never break the tail loop: they log a warning (fail-open).
+  New keys: `alerts.email.{enabled,to,from,sendmail_path,min_severity,subject_prefix}`;
+  `alerts.rate_limit_per_minute` and `alerts.digest` are now consumed (the
+  webhook notifier remains unimplemented; `alerts.webhook_url` is still unread).
+
 ## 0.5.2 — 2026-12-05
 
 ### Fixed

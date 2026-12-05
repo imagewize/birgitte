@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "birgitte"
-version = "0.5.2"
+version = "0.5.3"
 description = "AI sentry for nginx: tails access logs, triages locally, escalates anomalies to a capped LLM gateway, enforces deterministically."
 readme = "README.md"
 requires-python = ">=3.11"

@@ -14,12 +14,19 @@ Birgitte Silverbow, Warder of the Wheel of Time.
 Pipeline: `access.log → tailer (ring buffer) → local triage → LLM verdict
 (via localhost gateway) → deterministic enforcement + alerts`.
 
-## Current state — Phases 0–4 done (2026-12-04, enforcement in dry-run)
+## Current state — Phases 0–4 done, Phase 5 email alerting landed (2026-12-05, enforcement in dry-run)
 
 The pipeline is live end to end; nothing blocks yet (`enforcement.mode:
 dry-run` — flip to `live` only after the on-server attack replay passes).
 
-`tail → parse → ring buffer → heuristic triage → suspicious batch → sanitizer → verdict → nftables enforcement (dry-run) + audit log → JSON on stdout`
+`tail → parse → ring buffer → heuristic triage → suspicious batch → sanitizer → verdict → nftables enforcement (dry-run) + audit log → JSON on stdout → email alerts/digest via the local MTA (`alerts.email.*`)`
+
+Phase 5 email (0.5.3): verdict/enforcement/alert events that clear
+`alerts.email.min_severity` (default `high`) and the `alerts.rate_limit_per_minute`
+sliding window are piped as plain-text mail to `alerts.email.sendmail_path -t -oi`
+(`/usr/sbin/sendmail` — postfix, Trellis msmtp-mta, or mailpit on dev; `to` defaults
+to the operator address, on Trellis `mail_admin`). `alerts.digest: daily|weekly`
+emails a traffic + incidents digest. Send failures only log a warning (fail-open).
 
 CLI subcommands (all runnable today):
 

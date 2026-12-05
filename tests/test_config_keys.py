@@ -13,9 +13,7 @@ EXAMPLE = ROOT / "config.example.yaml"
 # Documented but intentionally not read by the agent:
 INFORMATIONAL = {
     "api_key_file",  # read only by the localhost proxy; config check refuses it in local mode
-    "webhook_url",  # alerts.* — Phase 5, marked "NOT IMPLEMENTED YET" in the example
-    "rate_limit_per_minute",
-    "digest",
+    "webhook_url",  # alerts.* — webhook notifier not implemented yet (Phase 5)
 }
 
 
@@ -40,8 +38,11 @@ def test_every_documented_key_is_consumed_by_the_code():
 def _write(tmp_path, patch):
     cfg = yaml.safe_load(EXAMPLE.read_text())
     for dotted, value in patch.items():
-        section, key = dotted.split(".")
-        cfg[section][key] = value
+        node = cfg
+        parts = dotted.split(".")
+        for key in parts[:-1]:
+            node = node[key]
+        node[parts[-1]] = value
     p = tmp_path / "c.yaml"
     p.write_text(yaml.safe_dump(cfg))
     return p
@@ -66,11 +67,27 @@ def test_ignore_mild_paths_accepts_known_names(tmp_path):
         ({"sanitizer.hash_ips": "yes"}, "must be true or false"),
         ({"triage.ignore_mild_paths": [".env"]}, "unknown name"),
         ({"triage.ignore_mild_paths": "wp-login"}, "must be a list"),
+        ({"alerts.rate_limit_per_minute": 0}, "rate_limit_per_minute must be a positive int"),
+        ({"alerts.digest": "hourly"}, "alerts.digest must be one of"),
+        ({"alerts.email.min_severity": "urgent"}, "min_severity must be one of"),
+        ({"alerts.email.enabled": "yes"}, "enabled must be true or false"),
+        ({"alerts.email.sendmail_path": ""}, "sendmail_path must be a non-empty string"),
+        ({"alerts.email.to": "not-an-address"}, "alerts.email.to"),
+        ({"alerts.email.from": "nope"}, "alerts.email.from must be an address"),
     ],
 )
 def test_unsupported_values_rejected(tmp_path, patch, needle):
     with pytest.raises(ConfigError, match=needle):
         load_config(_write(tmp_path, patch))
+
+
+def test_email_enabled_requires_operator_address(tmp_path):
+    with pytest.raises(ConfigError, match="alerts.email.to"):
+        load_config(_write(tmp_path, {"alerts.email.to": ""}))
+
+
+def test_email_disabled_skips_address_check(tmp_path):
+    load_config(_write(tmp_path, {"alerts.email.enabled": False, "alerts.email.to": ""}))
 
 
 @pytest.mark.parametrize("key", ["hash_ips", "drop_query_strings"])
