@@ -109,7 +109,7 @@ def test_live_block_bootstraps_table_then_adds_element(tmp_path):
 
 
 def _rules(runner):
-    return [l for l in runner.calls[0][1].splitlines() if l.startswith("add rule")]
+    return [ln for ln in runner.calls[0][1].splitlines() if ln.startswith("add rule")]
 
 
 def test_default_rules_drop_only_web_ports_never_ssh(tmp_path):
