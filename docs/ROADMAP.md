@@ -72,8 +72,9 @@ Ansible part next.
 ## Phase 5 — alerting ("sending a trump")
 
 - [ ] Webhook notifier: Telegram/Slack, severity-graded, rate-limited (no alert storms)
-- [ ] Daily/weekly digest of traffic pattern + incidents
-- [ ] Verify: webhook fires on seeded anomaly, digest renders
+- [ ] Email notifier via the server's own MTA (postfix `sendmail`/`mail`, no external service, key, or account needed): plain-text alert and digest to the operator address, same severity grading and rate limits as the webhook
+- [ ] Daily/weekly digest of traffic pattern + incidents (webhook and/or email)
+- [ ] Verify: webhook fires on seeded anomaly, email lands in a local mailbox on seeded anomaly, digest renders
 
 ## Phase 6 — hardening & tests
 
