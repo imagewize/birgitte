@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logos/birgitte-dark.svg">
-    <img src="assets/logos/birgitte-primary.svg" alt="Birgitte logo" width="64" height="64">
+    <img src="assets/logos/birgitte-primary.svg" alt="Birgitte logo" width="128" height="128">
   </picture>
 </p>
 
