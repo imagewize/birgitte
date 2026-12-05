@@ -1,16 +1,20 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logos/birgitte-dark.svg">
-    <img src="assets/logos/birgitte-primary.svg" alt="Birgitte logo" width="128" height="128">
+    <img src="assets/logos/birgitte-primary.svg" alt="Birgitte logo" width="96" height="96">
   </picture>
 </p>
-
-# Birgitte
+<div align="center">
+<h1>Birgitte</h1>
+</div>
+<div align="center">
 
 [![Release](https://img.shields.io/github/v/release/imagewize/birgitte)](https://github.com/imagewize/birgitte/releases/latest)
 [![Role](https://img.shields.io/github/v/release/imagewize/birgitte-ansible-role?label=ansible%20role)](https://github.com/imagewize/birgitte-ansible-role/releases/latest)
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.11-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
+
+</div>
 
 > "I am sworn to guard. Let the shadow come — the arrow is already nocked."
 
