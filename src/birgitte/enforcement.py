@@ -52,7 +52,8 @@ def build_rules(table: str, ports) -> str:
         portset = ", ".join(str(p) for p in ports)
         for proto in ("tcp", "udp"):
             rules.append(
-                f"add rule inet {table} input {fam} saddr @{name} {proto} dport {{ {portset} }} drop"
+                f"add rule inet {table} input {fam} saddr @{name} {proto} "
+                f"dport {{ {portset} }} drop"
             )
     return "\n".join(rules) + "\n"
 

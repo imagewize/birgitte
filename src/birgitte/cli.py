@@ -10,7 +10,7 @@ from pathlib import Path
 from birgitte import __version__
 from birgitte.config import ConfigError, load_config
 from birgitte.enforcement import Enforcer
-from birgitte.notify import EmailNotifier
+from birgitte.notify import EmailNotifier, WebhookNotifier
 from birgitte.ringbuffer import RingBuffer
 from birgitte.sanitizer import load_sanitizer, sanitize_batch
 from birgitte.tailer import LogTailer, replay_file
@@ -241,6 +241,7 @@ def _cmd_tail(args) -> int:
     judge = Judge(cfg["gateway"], load_sanitizer(cfg), usage=tracker)
     enforcer = Enforcer(cfg["enforcement"])
     notifier = EmailNotifier(cfg.get("alerts") or {})
+    webhook = WebhookNotifier(cfg.get("alerts") or {})
     summary_day = [None]
 
     def usage_summary() -> None:
@@ -259,13 +260,14 @@ def _cmd_tail(args) -> int:
         _emit_json(obj)
         if obj.get("type") not in ("alert", "verdict", "enforcement"):
             return
-        try:
-            result = notifier.notify(obj)
-        except Exception:  # noqa: BLE001 - fail-open boundary
-            log.exception("notify: unexpected error, alert not emailed")
-            return
-        if result and not result.get("ok"):
-            log.warning("notify: email alert failed: %s", result.get("error"))
+        for name, channel in (("email", notifier), ("webhook", webhook)):
+            try:
+                result = channel.notify(obj)
+            except Exception:  # noqa: BLE001 - fail-open boundary
+                log.exception("notify: unexpected error, %s alert not sent", name)
+                continue
+            if result and not result.get("ok"):
+                log.warning("notify: %s alert failed: %s", name, result.get("error"))
 
     def stats_snapshot() -> dict:
         """Traffic + incident counters for the digest (read from the live objects)."""
@@ -311,7 +313,7 @@ def _cmd_tail(args) -> int:
     )
     log.info(
         "birgitte %s: tailing %d log(s), ring=%d, triage window=%ss batch_max=%d "
-        "threshold=%s, enforcement=%s/%s, email_alerts=%s digest=%s, Ctrl-C to stop",
+        "threshold=%s, enforcement=%s/%s, email_alerts=%s digest=%s webhook=%s, Ctrl-C to stop",
         __version__,
         len(w["log_paths"]),
         ring.maxlen,
@@ -322,6 +324,7 @@ def _cmd_tail(args) -> int:
         enforcer.target,
         notifier.enabled,
         notifier.digest_mode,
+        f"{webhook.kind}" if webhook.enabled else "off",
     )
     try:
         tailer.run()

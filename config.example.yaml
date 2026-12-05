@@ -82,15 +82,23 @@ enforcement:
   nft_table: birgitte
   nft_input_priority: -10       # evaluated before ferm's INPUT chain (priority 0)
 
-# Phase 5 alerting. The webhook notifier is not implemented yet — until it
-# lands, alerts stay JSON lines on stdout. Email works today through the
-# server's own MTA: the message is piped to a sendmail-compatible binary
-# (/usr/sbin/sendmail — postfix, the msmtp-mta package Trellis installs, or
-# mailpit sendmail on dev boxes), so no external service, key, or account
-# is needed.
+# Phase 5 alerting. Email works through the server's own MTA: the message is
+# piped to a sendmail-compatible binary (/usr/sbin/sendmail — postfix, the
+# msmtp-mta package Trellis installs, or mailpit sendmail on dev boxes), so no
+# external service, key, or account is needed. The webhook posts the same
+# severity-gated events to Slack, Telegram or a generic JSON endpoint.
 alerts:
-  webhook_url: https://hooks.example.invalid/CHANGEME  # NOT IMPLEMENTED YET (webhook notifier)
-  rate_limit_per_minute: 10     # caps emailed alerts (sliding window) — no alert storms
+  # SECRET: a Slack incoming-webhook URL, or for Telegram
+  # https://api.telegram.org/bot<TOKEN>/sendMessage. Keep the real value out of
+  # git (the Ansible role renders it from a vault var). https only (http for localhost).
+  webhook_url: https://hooks.example.invalid/CHANGEME
+  webhook:
+    enabled: false              # needs webhook_url; failures only log a warning (fail-open)
+    kind: slack                 # slack | telegram | generic (JSON {source,severity,summary,ts,event})
+    min_severity: high          # low | medium | high | critical — lower severities are not posted
+    chat_id: ""                 # telegram only
+    timeout_s: 10
+  rate_limit_per_minute: 10     # caps emailed and webhook alerts (sliding window, each channel separately) — no alert storms
   digest: daily                 # off | daily | weekly — emailed digest of traffic + incidents (needs email.enabled)
   email:
     enabled: true               # requires a local MTA for delivery; failures only log a warning (fail-open)

@@ -13,7 +13,6 @@ EXAMPLE = ROOT / "config.example.yaml"
 # Documented but intentionally not read by the agent:
 INFORMATIONAL = {
     "api_key_file",  # read only by the localhost proxy; config check refuses it in local mode
-    "webhook_url",  # alerts.* — webhook notifier not implemented yet (Phase 5)
 }
 
 

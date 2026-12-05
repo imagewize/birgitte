@@ -71,7 +71,8 @@ Ansible part next.
 
 ## Phase 5 — alerting ("sending a trump")
 
-- [ ] Webhook notifier: Telegram/Slack, severity-graded, rate-limited (no alert storms)
+- [x] Webhook notifier (`alerts.webhook*`, `WebhookNotifier` in `src/birgitte/notify.py`, 0.6.0): Slack, Telegram or generic JSON;
+  same severity gate and sliding-window rate limit as email; https-only URL treated as a secret (never logged), no redirects, fail-open
 - [x] Email notifier via the server's own MTA (`alerts.email.*`, `src/birgitte/notify.py`): the message is piped to a
   sendmail-compatible binary (`alerts.email.sendmail_path`, default `/usr/sbin/sendmail` — postfix, Trellis's
   msmtp-mta, or mailpit `sendmail` on dev boxes), so no external service, key, or account is needed. Plain-text
@@ -86,7 +87,7 @@ Ansible part next.
   found that `sendmail_path` could not carry arguments and that mailpit rejects `-oi`; fixed in 0.5.4 and covered by
   `tests/test_notify_sendmail_exec.py` (real subprocess against stub sendmail binaries; 213 tests)
 - [ ] Verify (email, prod): an alert reaches `mail_admin` through the msmtp/Brevo relay on a real server
-- [ ] Verify (webhook): fires on a seeded anomaly — blocked on the webhook notifier above
+- [ ] Verify (webhook): fires on a seeded anomaly against a real Slack/Telegram endpoint (unit + local-HTTP-server tests pass; no live endpoint tried yet)
 
 ## Phase 6 — hardening & tests
 

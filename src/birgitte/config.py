@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from birgitte.features import MILD_PATH_NAMES
+from birgitte.notify import WEBHOOK_KINDS, webhook_url_ok
 from birgitte.usage import CAP_ACTIONS
 
 REQUIRED_SECTIONS = ("watcher", "triage", "gateway", "sanitizer", "enforcement", "alerts", "agent")
@@ -58,8 +59,7 @@ DIGEST_MODES = ("off", "daily", "weekly")
 
 
 def _validate_alerts(cfg: dict) -> None:
-    """alerts.* — the email notifier (Phase 5). The webhook notifier is not
-    implemented yet; webhook_url is accepted but unread."""
+    """alerts.* — the email and webhook notifiers (Phase 5)."""
     al = cfg.get("alerts") or {}
     rl = al.get("rate_limit_per_minute", 10)
     if isinstance(rl, bool) or not isinstance(rl, int) or rl <= 0:
@@ -90,6 +90,38 @@ def _validate_alerts(cfg: dict) -> None:
             )
         if "@" not in str(em.get("from", "birgitte@localhost")):
             raise ConfigError("alerts.email.from must be an address (local part@host)")
+    _validate_webhook(al)
+
+
+def _validate_webhook(al: dict) -> None:
+    hook = al.get("webhook") or {}
+    if not isinstance(hook, dict):
+        raise ConfigError("alerts.webhook must be a mapping")
+    if "enabled" in hook and not isinstance(hook["enabled"], bool):
+        raise ConfigError("alerts.webhook.enabled must be true or false")
+    kind = str(hook.get("kind", "generic")).lower()
+    if kind not in WEBHOOK_KINDS:
+        raise ConfigError(
+            f"alerts.webhook.kind must be one of {WEBHOOK_KINDS}, got {hook.get('kind')!r}"
+        )
+    ms = str(hook.get("min_severity", "high")).lower()
+    if ms not in ALERT_SEVERITIES:
+        raise ConfigError(
+            f"alerts.webhook.min_severity must be one of {ALERT_SEVERITIES}, "
+            f"got {hook.get('min_severity')!r}"
+        )
+    timeout = hook.get("timeout_s", 10)
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
+        raise ConfigError("alerts.webhook.timeout_s must be a positive number")
+    if hook.get("enabled"):
+        url = al.get("webhook_url")
+        if not isinstance(url, str) or not webhook_url_ok(url.strip()):
+            raise ConfigError(
+                "alerts.webhook.enabled requires alerts.webhook_url, an https URL "
+                "(http only for localhost)"
+            )
+        if kind == "telegram" and not str(hook.get("chat_id", "")).strip():
+            raise ConfigError("alerts.webhook.kind telegram requires alerts.webhook.chat_id")
 
 
 def _validate_privacy(cfg: dict, gateway_mode: str) -> None:
@@ -194,7 +226,9 @@ def load_config(path) -> dict:
     if not isinstance(ports, list) or any(
         isinstance(x, bool) or not isinstance(x, int) or not 1 <= x <= 65535 for x in ports
     ):
-        raise ConfigError("enforcement.block_ports must be a list of ports 1-65535 (empty = all ports)")
+        raise ConfigError(
+            "enforcement.block_ports must be a list of ports 1-65535 (empty = all ports)"
+        )
     _validate_privacy(cfg, mode)
     _validate_agent(cfg)
     _validate_alerts(cfg)

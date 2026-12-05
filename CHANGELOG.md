@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.0 — 2026-12-05
+
+### Added
+
+- Phase 5 webhook notifier (`WebhookNotifier` in `notify.py`, `alerts.webhook*`):
+  the same severity gate (`alerts.webhook.min_severity`, default `high`) and
+  sliding-window rate limit (`alerts.rate_limit_per_minute`, counted per channel)
+  as email, posted to Slack (`{"text"}`), Telegram (`sendMessage` with
+  `chat_id`) or a generic JSON endpoint (`{source,severity,summary,ts,event}`).
+  Stdlib HTTP only; redirects are not followed; `alerts.webhook_url` must be
+  https (http only for localhost) and is never logged or included in an error
+  (a Telegram bot token lives in the URL). Off by default
+  (`alerts.webhook.enabled: false`); failures only log a warning (fail-open).
+  New keys: `alerts.webhook.{enabled,kind,min_severity,chat_id,timeout_s}`;
+  `alerts.webhook_url` is now read. The webhook receives the one-line summary,
+  which for enforcement events includes the offending IP; email already carries
+  the full event.
+
 ## 0.5.4 — 2026-12-05
 
 ### Fixed
