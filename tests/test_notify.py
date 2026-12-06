@@ -205,8 +205,10 @@ def test_notify_emails_only_at_or_above_min_severity():
     assert len(runner.calls) == 1
     message = runner.calls[0][1]
     assert "CRITICAL" in message
-    # the event JSON is the plain-text body
-    assert "birgitte alert [critical]" in message
+    # readable summary first, full event JSON kept at the bottom
+    assert "birgitte CRITICAL" in message
+    assert "Verdict: BLOCK - known scanner" in message
+    assert "Raw event:" in message
     assert '"verdict": "block"' in message
 
 
@@ -402,3 +404,44 @@ def test_tail_pipeline_emails_failopen_alert_on_seeded_attack(tmp_path):
     assert argv == ["/usr/sbin/sendmail", "-t", "-oi"]
     assert "To: ops@example.com" in message
     assert "HIGH" in message and "fail-open" in message
+
+
+# --- readable email body --------------------------------------------------------
+
+
+def test_format_body_dry_run_enforcement_is_readable():
+    from birgitte.notify import format_body
+
+    event = {
+        **ENFORCEMENT,
+        "dry_run": True,
+        "ip_score": 1.5,
+        "ip_reasons": ["tool_ua", "critical_path:env-file"],
+        "ttl_seconds": 3600,
+        "would_run": ["nft", "add", "element"],
+    }
+    body = format_body(event, "high", "2026-12-06 01:11 UTC")
+    assert body.startswith("birgitte HIGH - 2026-12-06 01:11 UTC")
+    assert "DRY RUN - would block 198.51.100.23 (nothing was blocked)" in body
+    assert "tool_ua, critical_path:env-file" in body
+    assert "60 min" in body
+    assert "nft add element" in body
+    assert '"action": "block"' in body  # raw event retained
+    body.encode("ascii")
+
+
+def test_format_body_live_and_failed_enforcement():
+    from birgitte.notify import format_body
+
+    live = format_body({**ENFORCEMENT, "mode": "live"}, "high", "t")
+    assert "Blocked 198.51.100.23" in live
+    assert "DRY RUN" not in live
+    failed = format_body({**ENFORCEMENT, "ok": False, "error": "nft: no table"}, "high", "t")
+    assert "FAILED to block 198.51.100.23: nft: no table" in failed
+
+
+def test_format_body_unknown_type_falls_back_to_json():
+    from birgitte.notify import format_body
+
+    body = format_body({"type": "weird", "x": 1}, "high", "t")
+    assert '"type": "weird"' in body
