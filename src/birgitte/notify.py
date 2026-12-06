@@ -88,6 +88,90 @@ def summarize(event: dict) -> str:
     return json.dumps(event, ensure_ascii=False)[:200]
 
 
+def _kv(rows: list[tuple[str, object]]) -> list[str]:
+    rows = [(k, v) for k, v in rows if v not in (None, "", [])]
+    width = max((len(k) for k, _ in rows), default=0)
+    return [f"  {k.ljust(width)}  {v}" for k, v in rows]
+
+
+def _reasons(reasons) -> str:
+    return ", ".join(str(r) for r in reasons) if reasons else ""
+
+
+def format_body(event: dict, severity: str, when: str) -> str:
+    """Readable plain-text body for one alert email.
+
+    Leads with what happened and what to do, then key facts, and ends with the
+    full event as JSON for copy/paste into tooling. Unknown event types fall
+    back to the raw JSON only. ASCII-only so the message stays 7bit."""
+    etype = event.get("type")
+    head = f"birgitte {severity.upper()} - {when}"
+    raw = json.dumps(event, indent=2)
+    lines: list[str]
+    if etype == "enforcement":
+        mode = str(event.get("mode") or "")
+        dry = bool(event.get("dry_run")) or mode == "dry-run"
+        ok = bool(event.get("ok"))
+        action = str(event.get("action") or "action")
+        ip = event.get("ip")
+        if not ok:
+            what = f"FAILED to {action} {ip}: {event.get('error') or 'unknown error'}"
+        elif dry:
+            what = f"DRY RUN - would {action} {ip} (nothing was blocked)"
+        else:
+            what = f"{action.capitalize()}ed {ip}" if action == "block" else f"{action} {ip}"
+        ttl = event.get("ttl_seconds")
+        lines = [what, ""]
+        lines += _kv(
+            [
+                ("IP", ip),
+                ("Reason", event.get("reason")),
+                ("Score", event.get("ip_score")),
+                ("Signals", _reasons(event.get("ip_reasons"))),
+                ("Duration", f"{int(ttl) // 60} min" if ttl else None),
+                ("Target", event.get("target")),
+                ("Mode", mode),
+                (
+                    "Batch",
+                    f"{event.get('batch_ips')} IP(s), {event.get('batch_ips_spared')} spared"
+                    if event.get("batch_ips") is not None
+                    else None,
+                ),
+            ]
+        )
+        would = event.get("would_run")
+        if dry and would:
+            lines += ["", "Would have run:", "  " + " ".join(str(w) for w in would)]
+    elif etype == "verdict":
+        offenders = event.get("offenders") or []
+        lines = [f"Verdict: {str(event.get('verdict')).upper()} - {event.get('reason', '')}", ""]
+        lines += _kv(
+            [
+                ("Severity", event.get("severity")),
+                ("Confidence", event.get("confidence")),
+                ("Requests", event.get("batch_count")),
+                ("Top score", event.get("batch_max_score")),
+                ("Offenders", ", ".join(map(str, offenders))),
+                ("Suggested", event.get("suggested_rule")),
+            ]
+        )
+        usage = event.get("usage") or {}
+        if usage:
+            cost = usage.get("est_cost_usd")
+            lines += [
+                "",
+                f"LLM cost: ${cost:.5f} ({usage.get('prompt_tokens')} prompt + "
+                f"{usage.get('completion_tokens')} completion tokens)"
+                if isinstance(cost, (int, float))
+                else "",
+            ]
+    elif etype == "alert":
+        lines = [f"Alert ({event.get('level')}): {event.get('error', '')}"]
+    else:
+        return f"{head}\n\n{raw}\n"
+    return "\n".join([head, "", *lines, "", "-" * 40, "Raw event:", raw, ""])
+
+
 class RateLimiter:
     """Sliding-window limiter: at most `per_minute` sends in any 60 s window."""
 
@@ -255,10 +339,7 @@ class EmailNotifier:
             log.info("notify: alert rate-limited: %s", summarize(event))
             return {"ok": True, "skipped": "rate_limited"}
         subject = f"{severity.upper()}: {summarize(event)}"
-        # ASCII-only body keeps the message 7bit — readable raw in any MTA/queue
-        body = (
-            f"birgitte alert [{severity}] - {_utc(self.clock())}\n\n{json.dumps(event, indent=2)}\n"
-        )
+        body = format_body(event, severity, _utc(self.clock()))
         return self.send(subject, body)
 
     def maybe_digest(self, stats: dict) -> dict | None:

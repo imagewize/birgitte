@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.1 — 2026-12-06
+
+### Changed
+
+- Alert emails are now readable instead of a bare JSON dump: a one-line headline
+  (`DRY RUN - would block <ip> (nothing was blocked)`), an aligned fact table
+  (IP, reason, score, signals, duration, target, mode, batch), the would-run
+  command for dry runs, and the verdict summary with LLM cost. The full event JSON
+  stays at the bottom under "Raw event:". Unknown event types still send raw JSON.
+
 ## 0.6.0 — 2026-12-05
 
 ### Added
