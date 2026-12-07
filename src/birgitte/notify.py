@@ -36,6 +36,7 @@ log = logging.getLogger("birgitte")
 SEVERITY_ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
 DIGEST_INTERVALS = {"off": 0, "daily": 86400, "weekly": 604800}
 DEFAULT_SENDMAIL = "/usr/sbin/sendmail"
+DEFAULT_IP_COOLDOWN_S = 86400
 WEBHOOK_KINDS = ("slack", "telegram", "generic")
 WEBHOOK_TIMEOUT_S = 10.0
 NOTIFY_EVENT_TYPES = ("alert", "verdict", "enforcement")
@@ -189,6 +190,41 @@ class RateLimiter:
         return True
 
 
+class IpCooldown:
+    """Per-IP quiet period: one alert per offending IP per `seconds`.
+
+    A scanner that returns after its block expires would otherwise send a fresh
+    alert every time. Only successful enforcement events carrying an IP are held
+    back; failures, alerts and IP-less events always pass. `seconds` <= 0 turns it
+    off. `allow()` only checks; call `mark()` once an alert has really gone out so
+    a rate-limited or failed send does not start the quiet period."""
+
+    def __init__(self, seconds: float, clock=time.time):
+        self.seconds = max(0.0, float(seconds))
+        self.clock = clock
+        self._last: dict[str, float] = {}
+
+    @staticmethod
+    def key(event: dict) -> str | None:
+        if event.get("type") != "enforcement" or not event.get("ok"):
+            return None
+        ip = event.get("ip")
+        return str(ip) if ip else None
+
+    def allow(self, event: dict) -> bool:
+        key = self.key(event)
+        if not self.seconds or key is None:
+            return True
+        now = self.clock()
+        self._last = {k: t for k, t in self._last.items() if now - t < self.seconds}
+        return key not in self._last
+
+    def mark(self, event: dict) -> None:
+        key = self.key(event)
+        if self.seconds and key is not None:
+            self._last[key] = self.clock()
+
+
 def _run_sendmail(argv: list[str], message: str):
     return subprocess.run(
         argv, input=message, capture_output=True, text=True, timeout=30, check=False
@@ -283,6 +319,8 @@ class EmailNotifier:
         sev = str(email.get("min_severity", "high")).lower()
         self.min_severity = sev if sev in SEVERITY_ORDER else "high"
         self.rate_limiter = RateLimiter(alerts_cfg.get("rate_limit_per_minute", 10), clock)
+        cooldown_s = alerts_cfg.get("ip_cooldown_seconds", DEFAULT_IP_COOLDOWN_S)
+        self.cooldown = IpCooldown(cooldown_s, clock)
         self.digest_mode = str(alerts_cfg.get("digest", "off")).lower()
         if self.digest_mode not in DIGEST_INTERVALS:
             self.digest_mode = "off"
@@ -335,12 +373,18 @@ class EmailNotifier:
             return None
         if SEVERITY_ORDER.get(severity, 0) < SEVERITY_ORDER.get(self.min_severity, 2):
             return None
+        if not self.cooldown.allow(event):
+            log.info("notify: alert held by ip cooldown: %s", summarize(event))
+            return {"ok": True, "skipped": "ip_cooldown"}
         if not self.rate_limiter.allow():
             log.info("notify: alert rate-limited: %s", summarize(event))
             return {"ok": True, "skipped": "rate_limited"}
         subject = f"{severity.upper()}: {summarize(event)}"
         body = format_body(event, severity, _utc(self.clock()))
-        return self.send(subject, body)
+        result = self.send(subject, body)
+        if result.get("ok"):
+            self.cooldown.mark(event)
+        return result
 
     def maybe_digest(self, stats: dict) -> dict | None:
         """Send the digest once its interval has passed. None when off, disabled,
@@ -406,6 +450,8 @@ class WebhookNotifier:
         sev = str(hook.get("min_severity", "high")).lower()
         self.min_severity = sev if sev in SEVERITY_ORDER else "high"
         self.rate_limiter = RateLimiter(alerts_cfg.get("rate_limit_per_minute", 10), clock)
+        cooldown_s = alerts_cfg.get("ip_cooldown_seconds", DEFAULT_IP_COOLDOWN_S)
+        self.cooldown = IpCooldown(cooldown_s, clock)
         self.clock = clock
         self._poster = poster or _post_json
 
@@ -443,7 +489,13 @@ class WebhookNotifier:
         severity = severity_of(event)
         if SEVERITY_ORDER.get(severity, 0) < SEVERITY_ORDER.get(self.min_severity, 2):
             return None
+        if not self.cooldown.allow(event):
+            log.info("notify: webhook held by ip cooldown: %s", summarize(event))
+            return {"ok": True, "skipped": "ip_cooldown"}
         if not self.rate_limiter.allow():
             log.info("notify: webhook rate-limited: %s", summarize(event))
             return {"ok": True, "skipped": "rate_limited"}
-        return self.send(self.build_payload(severity, event))
+        result = self.send(self.build_payload(severity, event))
+        if result.get("ok"):
+            self.cooldown.mark(event)
+        return result
