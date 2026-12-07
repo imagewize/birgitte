@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.2 — 2026-12-07
+
+### Changed
+
+- One incident now sends one alert: when a verdict is followed by enforcement
+  events, the verdict is no longer emailed or posted to the webhook, since the
+  enforcement alert already carries the IP, reason, score and signals. Verdicts
+  with no enforcement action (challenge, spared IPs) still notify. Verdict events
+  gain `followed_by_enforcement`. The verdict is now emitted after enforcement
+  runs, but before the enforcement events.
+
 ## 0.6.1 — 2026-12-06
 
 ### Changed

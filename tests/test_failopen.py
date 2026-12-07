@@ -64,3 +64,14 @@ def test_failed_action_alerts_then_logs_enforcement():
     out = run(Judge(VERDICT), Enforcer([{"ok": False, "error": "EPERM", "action": "block"}]))
     assert [o["type"] for o in out] == ["verdict", "alert", "enforcement"]
     assert "EPERM" in out[1]["error"]
+
+
+def test_verdict_is_marked_when_enforcement_follows():
+    out = run(Judge(VERDICT), Enforcer([{"ok": True, "action": "block", "ip": "x"}]))
+    assert [o["type"] for o in out] == ["verdict", "enforcement"]
+    assert out[0]["followed_by_enforcement"] is True
+
+
+def test_verdict_not_marked_without_enforcement_actions():
+    out = run(Judge(VERDICT), Enforcer([]))
+    assert out[0]["followed_by_enforcement"] is False
