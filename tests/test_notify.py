@@ -445,3 +445,47 @@ def test_format_body_unknown_type_falls_back_to_json():
 
     body = format_body({"type": "weird", "x": 1}, "high", "t")
     assert '"type": "weird"' in body
+
+
+# --- per-IP cooldown ------------------------------------------------------------
+
+
+def _block(ip="198.51.100.9", ok=True):
+    return {"type": "enforcement", "action": "block", "ip": ip, "ok": ok, "severity": "high"}
+
+
+def test_ip_cooldown_sends_one_alert_per_ip_then_again_after_it_expires():
+    clock, runner = FakeClock(), FakeRunner()
+    n = make_notifier(clock=clock, runner=runner, ip_cooldown_seconds=3600)
+    assert n.notify(_block())["ok"]
+    clock.advance(1800)
+    assert n.notify(_block())["skipped"] == "ip_cooldown"
+    assert n.notify(_block("203.0.113.5"))["ok"]  # other IPs are unaffected
+    clock.advance(1801)
+    assert n.notify(_block())["ok"]
+    assert len(runner.calls) == 3
+
+
+def test_ip_cooldown_default_is_a_day_and_zero_disables_it():
+    assert make_notifier().cooldown.seconds == 86400
+    runner = FakeRunner()
+    n = make_notifier(runner=runner, ip_cooldown_seconds=0)
+    n.notify(_block())
+    n.notify(_block())
+    assert len(runner.calls) == 2
+
+
+def test_ip_cooldown_never_holds_failures_or_ipless_events():
+    runner = FakeRunner()
+    n = make_notifier(runner=runner)
+    n.notify(_block())
+    assert n.notify(_block(ok=False))["ok"]
+    assert n.notify({"type": "alert", "level": "error", "error": "x"})["ok"]
+
+
+def test_ip_cooldown_does_not_start_when_the_send_fails():
+    runner = FakeRunner(returncode=1, stderr="smtp down")
+    n = make_notifier(runner=runner)
+    assert not n.notify(_block())["ok"]
+    runner.returncode = 0
+    assert n.notify(_block())["ok"]

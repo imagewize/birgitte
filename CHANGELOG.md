@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0 — 2026-12-07
+
+### Added
+
+- `alerts.ip_cooldown_seconds` (default `86400`, `0` = off): one block alert per
+  offending IP per cooldown, for both email and webhook. A scanner that returns
+  after its 60 min block expires used to send a fresh alert every time. Only
+  successful enforcement events with an IP are held back; failed enforcement and
+  alerts always pass, and the cooldown starts only once an alert was really sent.
+  The daily digest still counts every event. Existing configs get the 24 h default.
+
 ## 0.6.2 — 2026-12-07
 
 ### Changed

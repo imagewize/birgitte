@@ -67,6 +67,7 @@ def test_ignore_mild_paths_accepts_known_names(tmp_path):
         ({"triage.ignore_mild_paths": [".env"]}, "unknown name"),
         ({"triage.ignore_mild_paths": "wp-login"}, "must be a list"),
         ({"alerts.rate_limit_per_minute": 0}, "rate_limit_per_minute must be a positive int"),
+        ({"alerts.ip_cooldown_seconds": -1}, "ip_cooldown_seconds must be a number >= 0"),
         ({"alerts.digest": "hourly"}, "alerts.digest must be one of"),
         ({"alerts.email.min_severity": "urgent"}, "min_severity must be one of"),
         ({"alerts.email.enabled": "yes"}, "enabled must be true or false"),

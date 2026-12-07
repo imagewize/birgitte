@@ -99,6 +99,7 @@ alerts:
     chat_id: ""                 # telegram only
     timeout_s: 10
   rate_limit_per_minute: 10     # caps emailed and webhook alerts (sliding window, each channel separately) — no alert storms
+  ip_cooldown_seconds: 86400    # one block alert per offending IP per this long (0 = off); a scanner returning after its block expires would otherwise re-alert. Failures always alert
   digest: daily                 # off | daily | weekly — emailed digest of traffic + incidents (needs email.enabled)
   email:
     enabled: true               # requires a local MTA for delivery; failures only log a warning (fail-open)

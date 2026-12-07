@@ -64,6 +64,9 @@ def _validate_alerts(cfg: dict) -> None:
     rl = al.get("rate_limit_per_minute", 10)
     if isinstance(rl, bool) or not isinstance(rl, int) or rl <= 0:
         raise ConfigError("alerts.rate_limit_per_minute must be a positive int")
+    cd = al.get("ip_cooldown_seconds", 86400)
+    if isinstance(cd, bool) or not isinstance(cd, (int, float)) or cd < 0:
+        raise ConfigError("alerts.ip_cooldown_seconds must be a number >= 0 (0 = off)")
     digest = str(al.get("digest", "off")).lower()
     if digest not in DIGEST_MODES:
         raise ConfigError(f"alerts.digest must be one of {DIGEST_MODES}, got {al.get('digest')!r}")
