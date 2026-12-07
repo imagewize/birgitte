@@ -200,19 +200,31 @@ def handle_batch(batch, judge, enforcer, emit) -> None:
             return
     finally:
         _emit_cap_warning(judge, emit)
+    try:
+        actions = enforcer.apply_batch(batch, verdict, hash_ip=judge.sanitizer.hash_ip)
+    except Exception as exc:  # noqa: BLE001 - fail-open boundary
+        log.exception("unexpected error while enforcing a verdict")
+        actions = []
+        enforce_error = exc
+    else:
+        enforce_error = None
+    # One incident = one email: when enforcement events follow, they already carry
+    # the reason, score and signals, so the verdict is not notified separately.
     emit(
         {
             "type": "verdict",
             "batch_count": len(batch.records),
             "batch_max_score": round(batch.max_score, 3),
+            "followed_by_enforcement": bool(actions),
             **verdict,
         }
     )
-    try:
-        actions = enforcer.apply_batch(batch, verdict, hash_ip=judge.sanitizer.hash_ip)
-    except Exception as exc:  # noqa: BLE001 - fail-open boundary
-        log.exception("unexpected error while enforcing a verdict")
-        _alert(emit, f"enforcement failed unexpectedly, fail-open: {type(exc).__name__}: {exc}")
+    if enforce_error is not None:
+        _alert(
+            emit,
+            f"enforcement failed unexpectedly, fail-open: "
+            f"{type(enforce_error).__name__}: {enforce_error}",
+        )
         return
     for action in actions:
         if not action.get("ok"):
@@ -260,6 +272,8 @@ def _cmd_tail(args) -> int:
         _emit_json(obj)
         if obj.get("type") not in ("alert", "verdict", "enforcement"):
             return
+        if obj.get("type") == "verdict" and obj.get("followed_by_enforcement"):
+            return  # the enforcement event that follows is the one notification
         for name, channel in (("email", notifier), ("webhook", webhook)):
             try:
                 result = channel.notify(obj)
